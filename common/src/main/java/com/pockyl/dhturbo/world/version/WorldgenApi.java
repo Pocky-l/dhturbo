@@ -12,6 +12,7 @@ import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.LevelHeightAccessor;
 import net.minecraft.world.level.StructureManager;
 import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.biome.BiomeGenerationSettings;
 import net.minecraft.world.level.biome.BiomeManager;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkAccess;
@@ -25,6 +26,7 @@ import net.minecraft.world.level.levelgen.GenerationStep;
 import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
 import net.minecraft.world.level.levelgen.NoiseRouter;
 import net.minecraft.world.level.levelgen.RandomState;
+import net.minecraft.world.level.levelgen.carver.ConfiguredWorldCarver;
 import net.minecraft.world.level.levelgen.structure.Structure;
 import net.minecraft.world.level.levelgen.structure.StructureStart;
 import net.minecraft.world.level.levelgen.structure.pools.JigsawJunction;
@@ -52,6 +54,11 @@ public final class WorldgenApi {
     public static void carve(NoiseBasedChunkGenerator generator, WorldGenRegion region, long seed, RandomState random,
                              BiomeManager biomes, StructureManager manager, ChunkAccess chunk) {
         generator.applyCarvers(region, seed, random, biomes, manager, chunk, GenerationStep.Carving.AIR);
+    }
+
+    /** The carvers a biome runs in chunks (1.21.1 and older: the AIR carving step). */
+    public static Iterable<Holder<ConfiguredWorldCarver<?>>> airCarvers(BiomeGenerationSettings settings) {
+        return settings.getCarvers(GenerationStep.Carving.AIR);
     }
 
     /** The structures starting in a chunk, from the level's own generator state. */

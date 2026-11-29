@@ -4,6 +4,12 @@ All notable changes to this mod are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.1+1.20.1] - Unreleased
+### Fixed
+- Distant forests of biome mods such as [Regions Unexplored](https://modrinth.com/mod/regions-unexplored) show their own
+  trees, with their leaves, height and shape, instead of bare ground or plain oaks.
+- Fewer distant lava lakes that are not there when you arrive. A lake that caves or canyons cut open is no longer drawn.
+
 ## [1.6.0+1.20.1] - 2026-11-07
 Everything of 1.5.0 and 1.6.0 for Minecraft 1.21.1, on Forge 1.20.1 and, new, on [Fabric](https://fabricmc.net). Needs
 [Distant Horizons](https://www.curseforge.com/minecraft/mc-mods/distant-horizons) 3.3.3 or a later 3.3 for Minecraft
