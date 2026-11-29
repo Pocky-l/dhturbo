@@ -73,7 +73,22 @@ public final class GenerationComparison {
         try {
             List<String> report;
             int horizon = Integer.getInteger(DhTurbo.MOD_ID + ".compare.horizon", 0);
-            if (horizon > 0) {
+            int lakes = Integer.getInteger(DhTurbo.MOD_ID + ".compare.lakes", 0);
+            if (Boolean.getBoolean(DhTurbo.MOD_ID + ".compare.treelooks")
+                    && server.overworld().getChunkSource().getGenerator() instanceof NoiseBasedChunkGenerator generator) {
+                ServerLevel level = server.overworld();
+                long begin = System.nanoTime();
+                report = TreeLooks.run(level, generator, new ColumnBuilder(generator, level.registryAccess(),
+                        level.dimensionType(), level.getSeed(), UnaryOperator.identity(), level.getStructureManager(),
+                        NoiseBinder.of(level)));
+                report.add(String.format(Locale.ROOT, "Learning every biome's distant trees took %.1f s",
+                        (System.nanoTime() - begin) / 1e9));
+            } else if (lakes > 0 && server.overworld().getChunkSource().getGenerator() instanceof NoiseBasedChunkGenerator generator) {
+                ServerLevel level = server.overworld();
+                report = LakeCheck.run(level, generator, new ColumnBuilder(generator, level.registryAccess(),
+                        level.dimensionType(), level.getSeed(), UnaryOperator.identity(), level.getStructureManager(),
+                        NoiseBinder.of(level)), lakes);
+            } else if (horizon > 0) {
                 // Speed only: the horizon around fresh spawns, as Distant Horizons requests it.
                 report = HorizonBenchmark.run(server.overworld(), horizon, 3);
             } else {
@@ -207,7 +222,9 @@ public final class GenerationComparison {
             stats[0].probes.add(line.toString());
             // Density on the cell corners around the surface: vanilla's router as is, vanilla's router through our
             // column caches, and the sampler (caves stripped, interpolated value).
-            net.minecraft.world.level.levelgen.DensityFunction vanilla = level.getChunkSource().randomState().router().finalDensity();
+            net.minecraft.world.level.levelgen.DensityFunction vanilla = com.pockyl.dhturbo.compat.C2me.router(level.getChunkSource().randomState(),
+                    ((NoiseBasedChunkGenerator) level.getChunkSource().getGenerator()).generatorSettings().value(), level.getSeed())
+                    .finalDensity();
             net.minecraft.world.level.levelgen.DensityFunction cached = com.pockyl.dhturbo.surface.SurfaceSampler.columnCached(vanilla);
             StringBuilder densities = new StringBuilder("  densities (vanilla / vanilla cached / ours):");
             int cell = builder.sampler().cellHeight();
