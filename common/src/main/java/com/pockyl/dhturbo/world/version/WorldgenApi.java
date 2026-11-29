@@ -13,6 +13,7 @@ import net.minecraft.world.level.LevelHeightAccessor;
 import net.minecraft.world.level.StructureManager;
 import net.minecraft.world.level.WorldGenLevel;
 import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.biome.BiomeGenerationSettings;
 import net.minecraft.world.level.biome.BiomeManager;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -37,6 +38,7 @@ import net.minecraft.world.level.levelgen.placement.PlacedFeature;
 import net.minecraft.world.level.levelgen.placement.PlacementContext;
 import net.minecraft.world.level.levelgen.placement.PlacementModifier;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
+import net.minecraft.world.level.levelgen.carver.WorldCarver;
 import net.minecraft.world.level.levelgen.structure.Structure;
 import net.minecraft.world.level.levelgen.structure.StructureStart;
 import net.minecraft.world.level.levelgen.structure.pools.JigsawJunction;
@@ -84,6 +86,11 @@ public final class WorldgenApi {
                              ChunkAccess chunk, NoiseChunk noise) {
         generator.generateCarvers(chunk, Blender.empty(), noise, random, biomes, region,
                 generator.generatorSettings().value().materialRule().value());
+    }
+
+    /** The carvers a biome runs in chunks (1.21.1 and older: the AIR carving step). */
+    public static Iterable<Holder<WorldCarver>> airCarvers(BiomeGenerationSettings settings) {
+        return settings.getCarvers();
     }
 
     /** The structures starting in a chunk, from the level's own generator state. */

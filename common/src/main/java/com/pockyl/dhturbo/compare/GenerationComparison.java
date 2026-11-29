@@ -74,7 +74,22 @@ public final class GenerationComparison {
         try {
             List<String> report;
             int horizon = Integer.getInteger(DhTurbo.MOD_ID + ".compare.horizon", 0);
-            if (horizon > 0) {
+            int lakes = Integer.getInteger(DhTurbo.MOD_ID + ".compare.lakes", 0);
+            if (Boolean.getBoolean(DhTurbo.MOD_ID + ".compare.treelooks")
+                    && server.overworld().getChunkSource().getGenerator() instanceof NoiseBasedChunkGenerator generator) {
+                ServerLevel level = server.overworld();
+                long begin = System.nanoTime();
+                report = TreeLooks.run(level, generator, new ColumnBuilder(generator, level.registryAccess(),
+                        level.dimensionType(), level.getSeed(), UnaryOperator.identity(), level.getStructureTemplateManager(),
+                        NoiseBinder.of(level)));
+                report.add(String.format(Locale.ROOT, "Learning every biome's distant trees took %.1f s",
+                        (System.nanoTime() - begin) / 1e9));
+            } else if (lakes > 0 && server.overworld().getChunkSource().getGenerator() instanceof NoiseBasedChunkGenerator generator) {
+                ServerLevel level = server.overworld();
+                report = LakeCheck.run(level, generator, new ColumnBuilder(generator, level.registryAccess(),
+                        level.dimensionType(), level.getSeed(), UnaryOperator.identity(), level.getStructureTemplateManager(),
+                        NoiseBinder.of(level)), lakes);
+            } else if (horizon > 0) {
                 // Speed only: the horizon around fresh spawns, as Distant Horizons requests it.
                 report = HorizonBenchmark.run(server.overworld(), horizon, 3);
             } else {

@@ -13,6 +13,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.level.levelgen.GenerationStep;
+import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
 import net.minecraft.world.level.levelgen.WorldgenRandom;
 import net.minecraft.world.level.levelgen.XoroshiroRandomSource;
 import net.minecraft.world.level.levelgen.feature.LakeFeature;
@@ -54,6 +55,17 @@ public final class RealLakes {
     private final RegistryAccess registries;
     private final DimensionType dimensionType;
     private final List<SurfaceLake> lakes = new ArrayList<>();
+    @Nullable
+    private final LakeCaves caves;
+    /** A lake this class draws: its lowest corner and vanilla's shape bits (for comparisons). */
+    public record Placed(BlockPos base, boolean[] shape) {
+    }
+
+    /** Comparisons only: told about every lake drawn. */
+    @Nullable
+    public static volatile java.util.function.Consumer<Placed> onPlaced;
+    /** Off only for comparisons: lakes without the carver check. */
+    public static volatile boolean checkCarvers = true;
 
     public RealLakes(ChunkGenerator generator, SurfaceSampler sampler, long seed, RegistryAccess registries,
                      DimensionType dimensionType) {
@@ -62,6 +74,8 @@ public final class RealLakes {
         this.seed = seed;
         this.registries = registries;
         this.dimensionType = dimensionType;
+        this.caves = generator instanceof NoiseBasedChunkGenerator noise
+                ? new LakeCaves(noise, sampler, registries, seed) : null;
         List<FeatureSorter.StepFeatureData> perStep = FeatureSorter.buildFeaturesPerStep(
                 List.copyOf(generator.getBiomeSource().possibleBiomes()),
                 biome -> generator.getBiomeGenerationSettings(biome).features(), true);
@@ -75,6 +89,11 @@ public final class RealLakes {
                 lakes.add(new SurfaceLake(placed, config, i));
             }
         }
+    }
+
+    /** Carver runs that threw on the stand-in chunk (comparisons). */
+    public int carverFailures() {
+        return caves == null ? -1 : caves.failed.get();
     }
 
     public boolean isEmpty() {
@@ -155,6 +174,7 @@ public final class RealLakes {
         }
         BlockState fluid = config.fluid().value().getState(level.view, random, base);
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        List<int[]> shell = new ArrayList<>();
         for (int x = 0; x < 16; x++) {
             for (int z = 0; z < 16; z++) {
                 for (int y = 0; y < 8; y++) {
@@ -169,11 +189,22 @@ public final class RealLakes {
                         if (!config.canPlaceFeature().test(level.view, pos)) {
                             return;
                         }
+                        if (y < 4) {
+                            shell.add(new int[]{x, y, z});
+                        }
                     }
                 }
             }
         }
 
+        // Caves and canyons carved through the shell: the real lake gives up there.
+        if (caves != null && checkCarvers && caves.opens(base, shell)) {
+            return;
+        }
+        java.util.function.Consumer<Placed> listener = onPlaced;
+        if (listener != null) {
+            listener.accept(new Placed(base, shape));
+        }
         int size = width * spacing;
         for (int x = 0; x < 16; x++) {
             int blockX = base.getX() + x;
