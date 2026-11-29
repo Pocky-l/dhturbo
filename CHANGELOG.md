@@ -4,6 +4,22 @@ All notable changes to this mod are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.1+1.21.11] - Unreleased
+### Fixed
+- Distant forests of biome mods such as [Regions Unexplored](https://modrinth.com/mod/regions-unexplored) show their own
+  trees, with their leaves, height and shape, instead of bare ground or plain oaks.
+- With [C2ME](https://modrinth.com/mod/c2me-neoforge) installed, the distant terrain stopped after the first blocky
+  tiles. Both mods now work together.
+- Fewer distant lava lakes that are not there when you arrive. A lake that caves or canyons cut open is no longer drawn.
+
+## [1.6.1] - 2026-11-29
+### Fixed
+- Distant forests of biome mods such as [Regions Unexplored](https://modrinth.com/mod/regions-unexplored) show their own
+  trees, with their leaves, height and shape, instead of bare ground or plain oaks.
+- With [C2ME](https://modrinth.com/mod/c2me-neoforge) installed, the distant terrain stopped after the first blocky
+  tiles. Both mods now work together.
+- Fewer distant lava lakes that are not there when you arrive. A lake that caves or canyons cut open is no longer drawn.
+
 ## [1.6.0+1.21.11] - 2026-11-07
 ### Added
 - A version for Minecraft 1.21.11, for [NeoForge](https://neoforged.net/) and [Fabric](https://fabricmc.net/) (with

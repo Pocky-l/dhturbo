@@ -49,6 +49,10 @@ neoForge {
             // -PcompareExact=<spacing>: tiles up to this column width come from real generation (surface/ExactChunks).
             systemProperty 'dhturbo.compare.exact', providers.gradleProperty('compareExact').getOrElse('0')
             systemProperty 'dhturbo.compare.probe', providers.gradleProperty('compareProbe').getOrElse('')
+            // -PcompareLakes=<lakes>: instead of comparing, check drawn surface lava lakes against real chunks.
+            systemProperty 'dhturbo.compare.lakes', providers.gradleProperty('compareLakes').getOrElse('0')
+            // -PcompareTreeLooks=true: which biomes grow trees and what the distant tiles draw for them.
+            systemProperty 'dhturbo.compare.treelooks', providers.gradleProperty('compareTreeLooks').getOrElse('false')
             // -PcompareHorizon=<radius>: instead of comparing, time filling the horizon around fresh spawns.
             systemProperty 'dhturbo.compare.horizon', providers.gradleProperty('compareHorizon').getOrElse('0')
             systemProperty 'dhturbo.compare.horizonRate', providers.gradleProperty('compareHorizonRate').getOrElse('0')
