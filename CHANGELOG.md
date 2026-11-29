@@ -4,7 +4,7 @@ All notable changes to this mod are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [1.6.1+26.1.2] - Unreleased
+## [1.6.1+26.1.2] - 2026-11-29
 ### Fixed
 - Distant forests of biome mods such as [Regions Unexplored](https://modrinth.com/mod/regions-unexplored) show their own
   trees, with their leaves, height and shape, instead of bare ground or plain oaks.
