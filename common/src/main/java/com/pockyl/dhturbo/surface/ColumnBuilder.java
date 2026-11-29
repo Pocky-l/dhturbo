@@ -75,6 +75,8 @@ public final class ColumnBuilder {
     @Nullable
     private final RealTrees realTrees;
     @Nullable
+    private final TreeCalibration treeCalibration;
+    @Nullable
     private final RealLakes realLakes;
     @Nullable
     private final RealStructures realStructures;
@@ -120,6 +122,12 @@ public final class ColumnBuilder {
         this.fakeTrees = Config.FAKE_TREES.get() && profile == null;
         this.realTrees = fakeTrees && Config.REAL_TREES.get()
                 ? new RealTrees(generator, sampler, seed, registries, dimensionType, Config.GROUND_COVER.get())
+                : null;
+        // Modded biomes learn their distant trees from all their surface vegetation (many grow trees with features
+        // of their own, not the game's tree feature).
+        this.treeCalibration = fakeTrees
+                ? new TreeCalibration(realTrees != null && realTrees.plants() ? realTrees
+                        : new RealTrees(generator, sampler, seed, registries, dimensionType, true), sampler.seaLevel())
                 : null;
         RealLakes lakes = profile == null ? new RealLakes(generator, sampler, seed, registries, dimensionType) : null;
         this.realLakes = lakes == null || lakes.isEmpty() ? null : lakes;
@@ -189,6 +197,12 @@ public final class ColumnBuilder {
     @Nullable
     public VanillaSurface vanillaSurface() {
         return vanillaSurface;
+    }
+
+    /** What a biome looks like where its trees are not replayed; modded biomes learn their trees on first use. */
+    public BiomeLook distantTrees(Holder<Biome> generatorBiome) {
+        BiomeLook look = BiomeLook.of(levelBiome.apply(generatorBiome));
+        return treeCalibration != null ? treeCalibration.look(generatorBiome, look) : look;
     }
 
     public SurfaceSampler sampler() {
@@ -296,8 +310,7 @@ public final class ColumnBuilder {
                         }
                         if (trees == null ? fakeTrees
                                 : canopy == null && !realTrees.replaysTrees(area.biome(i + edge, j + edge))) {
-                            canopy = FakeTrees.at(seed, x, z, spacing,
-                                    BiomeLook.of(levelBiome.apply(area.biome(i + edge, j + edge))));
+                            canopy = FakeTrees.at(seed, x, z, spacing, distantTrees(area.biome(i + edge, j + edge)));
                         }
                         RealStructures.Column structure = structures.isEmpty() ? null
                                 : RealStructures.columnFor(structures, x, z, spacing);

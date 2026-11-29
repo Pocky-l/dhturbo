@@ -17,6 +17,7 @@ import net.minecraft.world.level.levelgen.NoiseRouter;
 import net.minecraft.world.level.levelgen.NoiseSettings;
 import net.minecraft.world.level.levelgen.RandomState;
 
+import com.pockyl.dhturbo.compat.C2me;
 import com.pockyl.dhturbo.world.version.WorldgenApi;
 
 import java.util.ArrayList;
@@ -76,13 +77,14 @@ public final class SurfaceSampler {
         Registry<DensityFunction> functions = registries.lookupOrThrow(Registries.DENSITY_FUNCTION);
         DensityFunction surfaceDensity = CaveStripper.strip(functions, router.finalDensity());
         // Same seed and settings apart from the final density: noises are wired identically to the real world.
-        this.randomState = RandomState.create(withFinalDensity(settings, surfaceDensity),
-                registries.lookupOrThrow(Registries.NOISE), seed);
+        NoiseGeneratorSettings surfaceSettings = withFinalDensity(settings, surfaceDensity);
+        this.randomState = RandomState.create(surfaceSettings, registries.lookupOrThrow(Registries.NOISE), seed);
         binder.bind(randomState);
         this.biomeSource = biomeSource;
-        DensityFunction strippedFinal = randomState.router().finalDensity();
+        // Wired as vanilla does it: C2ME's compiled router cannot be rewritten with our column caches.
+        NoiseRouter wiredRouter = C2me.router(randomState, surfaceSettings, seed);
+        DensityFunction strippedFinal = wiredRouter.finalDensity();
         DensityFunction wired = signal(strippedFinal, settings.noiseSettings());
-        NoiseRouter wiredRouter = randomState.router();
         this.noises = ThreadLocal.withInitial(() -> new ColumnNoises(wired, wiredRouter));
         // With caves the final density holds more interpolated values (noodle caves have their own, and vanilla adds
         // them per block, outside the terrain's). The terrain's is the one that loses its caves the same way.
@@ -96,10 +98,10 @@ public final class SurfaceSampler {
                 }
             }
         }
-        RandomState realState = RandomState.create(withFinalDensity(settings, realInner != null ? realInner : router.finalDensity()),
-                registries.lookupOrThrow(Registries.NOISE), seed);
+        NoiseGeneratorSettings realSettings = withFinalDensity(settings, realInner != null ? realInner : router.finalDensity());
+        RandomState realState = RandomState.create(realSettings, registries.lookupOrThrow(Registries.NOISE), seed);
         binder.bind(realState);
-        DensityFunction realWired = realState.router().finalDensity();
+        DensityFunction realWired = C2me.router(realState, realSettings, seed).finalDensity();
         this.realDensity = ThreadLocal.withInitial(() -> realWired.mapAll(new ColumnCachingVisitor()));
         this.finalFromProbe = wired != strippedFinal && realInner != null
                 ? ThreadLocal.withInitial(() -> Probe.into(strippedFinal))

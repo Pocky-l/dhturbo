@@ -30,6 +30,9 @@ import net.minecraft.world.level.levelgen.FlatLevelSource;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
 import net.minecraft.world.level.levelgen.RandomState;
+import net.minecraft.world.level.levelgen.DensityFunction;
+import net.minecraft.world.level.levelgen.NoiseRouter;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.levelgen.flat.FlatLevelGeneratorSettings;
 
 import com.pockyl.dhturbo.Config;
@@ -100,6 +103,33 @@ public final class ModGameTests {
      * the real level, which would register beds and bells of those chunks as villager points of interest in the world.
      */
     /** The first pass covers the view with a handful of tiles, and a pass only ends when its sections are there. */
+    /** The router wired again (for C2ME's compiled one) computes what the state's own one does, in every dimension. */
+    @GameTest(template = "empty")
+    public static void wiredRouterMatchesTheState(GameTestHelper helper) {
+        RegistryAccess registries = helper.getLevel().registryAccess();
+        java.util.Random random = new java.util.Random(7);
+        for (ResourceKey<NoiseGeneratorSettings> key : List.of(NoiseGeneratorSettings.OVERWORLD,
+                NoiseGeneratorSettings.LARGE_BIOMES, NoiseGeneratorSettings.NETHER, NoiseGeneratorSettings.END)) {
+            NoiseGeneratorSettings settings = registries.lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(key).value();
+            RandomState state = RandomState.create(settings, registries.lookupOrThrow(Registries.NOISE), SEED);
+            NoiseRouter own = state.router();
+            NoiseRouter wired = com.pockyl.dhturbo.surface.NoiseWiring.wire(state, settings, SEED);
+            for (int n = 0; n < 200; n++) {
+                DensityFunction.SinglePointContext point = new DensityFunction.SinglePointContext(
+                        random.nextInt(20_000) - 10_000, random.nextInt(320) - 64, random.nextInt(20_000) - 10_000);
+                double[] a = {own.finalDensity().compute(point), own.temperature().compute(point), own.continents().compute(point)};
+                double[] b = {wired.finalDensity().compute(point), wired.temperature().compute(point), wired.continents().compute(point)};
+                for (int i = 0; i < a.length; i++) {
+                    if (Math.abs(a[i] - b[i]) > 1e-9) {
+                        helper.fail(key.identifier() + " differs at " + point + ": " + a[i] + " against " + b[i]);
+                        return;
+                    }
+                }
+            }
+        }
+        helper.succeed();
+    }
+
     @GameTest(template = "empty")
     public static void horizonStartsCoarseEnough(GameTestHelper helper) {
         for (int diameter : new int[]{1024, 2048, 8192, 16384, 65536}) {
