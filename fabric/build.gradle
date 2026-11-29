@@ -22,6 +22,14 @@ dependencies {
     distantHorizons "maven.modrinth:distanthorizons:${distanthorizons_version}"
 }
 
+// Mixin 0.17.4 (Fabric Loader 0.19.4) declares the `at` of @Redirect, @ModifyArg, @ModifyArgs and @ModifyVariable as an
+// array. Compiled against it, those annotations hold an array, and an older loader fails on it at launch (MixinExtras:
+// "ArrayList cannot be cast to AnnotationNode"). Compiled against 0.17.3, the last one with a single `at`, they load on
+// every loader.
+configurations.named('compileClasspath') {
+    resolutionStrategy.force 'net.fabricmc:sponge-mixin:0.17.3+mixin.0.8.7'
+}
+
 loom {
     accessWidenerPath = file("src/main/resources/${mod_id}.accesswidener")
     runs {
