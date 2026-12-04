@@ -21,6 +21,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 public final class C2me {
     private static final String PACKAGE = "com.ishland.c2me.";
+    private static final String SUPERCHUNK_PACKAGE = "dev.superchunk.com.ishland.c2me.";
     private static final AtomicBoolean WARNED = new AtomicBoolean();
 
     private C2me() {
@@ -39,7 +40,7 @@ public final class C2me {
             if (original != null && original.invoke(router) instanceof NoiseRouter plain) {
                 return plain;
             }
-            if (!router.finalDensity().getClass().getName().startsWith(PACKAGE)) {
+            if (!isC2mePackage(router.finalDensity().getClass().getName())) {
                 return router;
             }
             return NoiseWiring.wire(state, settings, seed);
@@ -68,5 +69,9 @@ public final class C2me {
             looked = true;
         }
         return method;
+    }
+
+    private static boolean isC2mePackage(String className) {
+        return className.startsWith(PACKAGE) || className.startsWith(SUPERCHUNK_PACKAGE);
     }
 }
