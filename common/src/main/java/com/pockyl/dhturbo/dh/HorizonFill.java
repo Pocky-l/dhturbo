@@ -7,8 +7,8 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * Horizon first: on ground nobody has seen yet, Distant Horizons is told to want everything several levels coarser than it
- * would, so a few tiles cover the whole view within seconds, and the wish comes down one level at a time as tiles arrive. A
+ * Horizon first: on ground nobody has seen yet, Distant Horizons is told to want everything a level or two coarser than it
+ * would, so few tiles cover the whole view within seconds, and the wish comes down one level at a time as tiles arrive. A
  * tile costs about the same at every detail level, so the coarsest ones buy the most land, and because each pass halves the
  * column width everywhere at once, the near ground sharpens first. Each section replaces its parent, four at a time
  * ({@code LodQuadTreeMixin} keeps the parent until all four have terrain).
@@ -20,6 +20,12 @@ public final class HorizonFill {
     private static final int TILES_PER_SIDE = 6;
     /** Width of a tile in blocks at detail level 0. */
     private static final int TILE_WIDTH = 64;
+    /**
+     * A preview is at most this many levels coarser than the section it stands in for, so its columns are at most 4 times
+     * as wide. Starting 5 levels coarser put 32-block columns right next to the player: huge blocks that spoiled the first
+     * look. A level or two coarser looks fine at every distance and still covers the view within seconds.
+     */
+    private static final int MAX_PREVIEW_SHIFT = 2;
     /** Sections still missing when the next pass may start, so the workers never run dry between passes. */
     private static final int SECTIONS_IN_FLIGHT = 8;
     /** A pass gets this long at least: new sections have to reach the tree first. */
@@ -65,6 +71,11 @@ public final class HorizonFill {
             level++;
         }
         return (byte) level;
+    }
+
+    /** How many levels coarser than DH's wish the first pass wants its sections, for a fill whose coarsest level is this. */
+    public static int firstShift(int firstLevel) {
+        return Math.min(firstLevel, MAX_PREVIEW_SHIFT);
     }
 
     /** Whether the current pass is through: nearly all sections it wants have their terrain on screen. */
