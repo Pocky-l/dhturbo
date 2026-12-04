@@ -184,7 +184,7 @@ abstract class LodQuadTreeMixin {
             if (!dhturbo$decided) {
                 dhturbo$decided = true;
                 dhturbo$top = dhturbo$unseenGround(playerPos) ? HorizonFill.firstLevel(blockRenderDistanceDiameter) : 0;
-                dhturbo$shift = dhturbo$top;
+                dhturbo$shift = HorizonFill.firstShift(dhturbo$top);
                 dhturbo$filling = dhturbo$top > 0;
                 dhturbo$passStart = System.nanoTime();
                 if (dhturbo$filling) {
