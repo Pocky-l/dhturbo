@@ -158,7 +158,7 @@ public final class DhIntegration {
             if (level instanceof AbstractDhServerLevel serverLevel) {
                 serverLevel.getFullDataProvider().repo.deleteAll();
                 if (serverLevel instanceof DhClientServerLevel clientServerLevel) {
-                    clientServerLevel.clearRenderCache();
+                    clearRenderCache(clientServerLevel);
                 }
                 cleared++;
             }
@@ -182,6 +182,23 @@ public final class DhIntegration {
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+        }
+    }
+
+    /**
+     * Drops a level's rendered LODs. DH 3.3 has {@code clearRenderCache()}, DH 3.4 {@code clearRenderCache(boolean)},
+     * where {@code true} closes the sections as 3.3 did ({@code false} only marks them for a rebuild from the deleted
+     * data). Looked up by reflection so one jar runs on both.
+     */
+    private static void clearRenderCache(DhClientServerLevel level) {
+        try {
+            try {
+                DhClientServerLevel.class.getMethod("clearRenderCache", boolean.class).invoke(level, true);
+            } catch (NoSuchMethodException e) {
+                DhClientServerLevel.class.getMethod("clearRenderCache").invoke(level);
+            }
+        } catch (ReflectiveOperationException e) {
+            DhTurbo.LOGGER.warn("Could not drop the rendered LODs; they update as the new ones arrive", e);
         }
     }
 
