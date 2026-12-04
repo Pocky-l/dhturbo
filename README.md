@@ -41,8 +41,8 @@ works too) for its Minecraft version. On Fabric it also needs [Fabric API](https
 
 - 🚀 **Fast distant terrain** - level-of-detail terrain without generating chunks: a far tile costs about as much as a
   near one.
-- ⚡ **Horizon first** - in singleplayer the whole view of a new world is there about 3 seconds after you join, coarse at
-  first, then it sharpens pass by pass, starting with what you look at. Every tile is done in under 30 seconds (6-core PC,
+- ⚡ **Horizon first** - in singleplayer the whole view of a new world is there about 3 seconds after you join, a step or
+  two coarser at first (no huge blocks up front), then it sharpens pass by pass, starting with what you look at. Every tile is done in under 30 seconds (6-core PC,
   LOD radius 256 chunks).
 - 📊 **Measured** - in Distant Horizons' own pregeneration (1 km around spawn, same world): about 7x faster than its
   default chunk generation with under a fifth of the CPU time; 94-98% of land columns have the real height at every

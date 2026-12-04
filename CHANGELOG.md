@@ -6,11 +6,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.6.3] - 2026-12-04
 ### Changed
-- The first seconds of a new world's distant terrain no longer show huge blocks. The quick first picture is at most a
-  step or two coarser than the finished one, so it sharpens without big blocks right in front of you.
+- A new world's first picture of the distant terrain is only a step or two coarser than the finished one, with no huge
+  blocks up front.
 ### Fixed
-- With SuperChunk installed, which carries its own copy of C2ME, the distant terrain no longer stops after the first
-  blocky tiles. Thanks to James-bb-ALT ([#7](https://github.com/Pocky-l/dhturbo/pull/7)).
+- Distant terrain no longer stops after the first blocky tiles with SuperChunk, which carries its own copy of C2ME
+  (thanks to James-bb-ALT, [#7](https://github.com/Pocky-l/dhturbo/pull/7)).
 
 ## [1.6.2] - 2026-12-04
 ### Fixed

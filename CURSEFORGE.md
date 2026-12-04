@@ -6,7 +6,7 @@
 
 <p style="text-align:center"><em>A generator for Distant Horizons that builds distant terrain straight from the world's noise, without generating a single chunk.</em></p>
 
-<p style="text-align:center"><strong>Join a new world and the whole horizon is there about 3 seconds later. It starts coarse and sharpens pass by pass, beginning with what you look at. Surface, trees and structures come from the game's own rules and seeds, so the distance matches the world you will walk into.</strong></p>
+<p style="text-align:center"><strong>Join a new world and the whole horizon is there about 3 seconds later. It starts a step or two coarser, without huge blocks up front, and sharpens pass by pass, beginning with what you look at. Surface, trees and structures come from the game's own rules and seeds, so the distance matches the world you will walk into.</strong></p>
 
 <p style="text-align:center"><img src="https://raw.githubusercontent.com/Pocky-l/dhturbo/main/docs/showcase/race.gif" width="720" alt="Three clients filling the same view: this mod, another seed-based generator and Distant Horizons alone"></p>
 <p style="text-align:center"><em>Same seed, same camera, clock running from the moment of joining, shown at 3x speed.<br>Top: this mod. Middle: another seed-based generator for Distant Horizons. Bottom: Distant Horizons alone.</em></p>
@@ -25,7 +25,7 @@
 <p style="text-align:center"><em>Distant Horizons fed by real chunks gives the reference picture. Each finished frame is compared with it pixel by pixel.<br>Land heights match real chunks on 94 to 98% of columns at every distance, and biomes on 99.5%.</em></p>
 
 <h2 style="text-align:center"><span style="color:#e0a106">Why the horizon comes first</span></h2>
-<p style="text-align:center">A tile has 64 x 64 columns whether a column is 1 block wide or 32, so it costs about the same at every detail level. The coarsest tiles buy the most land: about 25 of them cover a view 8 km across. The mod asks Distant Horizons for those first, then lowers the wish one level per pass. Each pass halves the column width everywhere at once, and tiles are ordered from a point ahead of you. A section replaces its parent when all four are ready, so the view stays whole while it sharpens.</p>
+<p style="text-align:center">A tile has 64 x 64 columns whether a column is 1 block wide or 32, so it costs about the same at every detail level. Coarse tiles buy the most land, so the mod first asks Distant Horizons for every section a level or two coarser than it would, then lowers the wish one level per pass. Each pass halves the column width everywhere at once, and tiles are ordered from a point ahead of you. A section replaces its parent when all four are ready, so the view stays whole while it sharpens.</p>
 
 <h2 style="text-align:center"><span style="color:#e0a106">Noise instead of chunks</span></h2>
 <p style="text-align:center">The world's density function is rewritten so its 2D parts run once per column, and caves are left out of the height search. Heights are read on the game's own cell corners, which takes 2 or 3 probes per column. That is how a far tile stays as cheap as a near one. Tiles run on their own worker threads, and each one stays in its own section, so Distant Horizons rebuilds far less per tile.</p>

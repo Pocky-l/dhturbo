@@ -113,7 +113,8 @@ every section to the running level's points of interest and light engine, so blo
   that needs them later does not wait. It pauses while tiles are queued or half of the workers are busy.
 - **Horizon first** (`dh/HorizonFill`, `mixin/LodQuadTreeMixin`). A tile costs about the same at every detail level, so
   the coarsest tiles buy the most land. On ground without stored tiles (singleplayer) Distant Horizons is told to want
-  every section several levels coarser than it would: about 25 tiles cover the view. The wish comes down one level per
+  every section up to two levels coarser than it would (`MAX_PREVIEW_SHIFT`; starting five levels coarser put
+  32-block columns next to the player). The wish comes down one level per
   pass, once nearly all sections of the pass are on screen. Each pass halves the column width everywhere at once, so the near
   ground sharpens first, and tiles are ordered from a point ahead of the player, so what the player looks at comes first.
   A section replaces its parent when all four have terrain. Tiles a later pass replaces are previews: terrain and surface
@@ -194,7 +195,7 @@ Horizons threads, 6-core / 12-thread PC, 3 runs each in turns, medians. Seconds 
 | 99% of the land on screen | 3 or less | 32 |
 | 95% of the picture as it ends up | 15 | 28 |
 
-Every tile is done after about 27 seconds. The first frames are coarse: 32-block columns for a moment. With a limit of 60 FPS
+Every tile is done after about 27 seconds. The first frames are at most two levels coarser than the finished ones, with no 32-block columns up front. With a limit of 60 FPS
 the frame rate stays at 58 (lowest 52).
 
 In Distant Horizons' own pipeline: `/dh pregen` on a dedicated server with Distant Horizons 3.3.3 (its 6 world
