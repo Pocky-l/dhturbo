@@ -13,7 +13,8 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Soft plant colours for Distant Horizons LODs, driven by {@code FullDataToRenderDataTransformerMixin}.
+ * Soft plant colours for Distant Horizons LODs, driven by {@code FullDataToRenderDataTransformerMixin} (DH 3.3) or
+ * {@code FullDataToRenderDataTransformerV34Mixin} (DH 3.4).
  * <p>
  * DH skips plants (non-colliding blocks) when it builds LOD geometry and, with its {@code tintWithAvoidedBlocks}
  * option on (the default), paints the block under a plant with the plant's colour: from afar every poppy is a red
@@ -110,6 +111,61 @@ public final class PlantTint {
         byte material = (byte) state.groundMaterial;
         state.groundMaterial = -1;
         return material;
+    }
+
+    // Entry points for the mixins (one per DH version): DH's own value whenever the tint is broken or fails.
+
+    public static void onColumn() {
+        if (!broken) {
+            startColumn();
+        }
+    }
+
+    public static int onIgnoredColor(IBlockStateWrapper block, int color) {
+        if (!broken) {
+            try {
+                ignoredColor(block, color);
+            } catch (Throwable e) {
+                fail(e);
+            }
+        }
+        return color;
+    }
+
+    public static int onTintBelow(int painted) {
+        if (broken) {
+            return painted;
+        }
+        try {
+            return tintBelow(painted);
+        } catch (Throwable e) {
+            fail(e);
+            return painted;
+        }
+    }
+
+    public static int onGroundColor(IBlockStateWrapper block, int color) {
+        if (broken) {
+            return color;
+        }
+        try {
+            return groundColor(block, color);
+        } catch (Throwable e) {
+            fail(e);
+            return color;
+        }
+    }
+
+    public static byte onMaterial(byte original) {
+        if (broken) {
+            return original;
+        }
+        try {
+            return material(original);
+        } catch (Throwable e) {
+            fail(e);
+            return original;
+        }
     }
 
     /** Called when a hook failed: DH's own behaviour from now on. */

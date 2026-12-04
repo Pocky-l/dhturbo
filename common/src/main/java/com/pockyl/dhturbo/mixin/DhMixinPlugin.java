@@ -47,29 +47,35 @@ public final class DhMixinPlugin implements IMixinConfigPlugin {
     private record Hook(String target, String feature, List<Requirement> requirements, List<String> needs) {
     }
 
-    private static final Map<String, Hook> HOOKS = Map.of(
-            "AbstractLodRequestStateMixin", new Hook("com.seibel.distanthorizons.core.generation.queues.AbstractLodRequestState",
+    private static final Map<String, Hook> HOOKS = Map.ofEntries(
+            Map.entry("AbstractLodRequestStateMixin", new Hook("com.seibel.distanthorizons.core.generation.queues.AbstractLodRequestState",
                     "client-side generation in multiplayer",
                     List.of(Requirement.member("<init>"), Requirement.member("dhLevel"), Requirement.member("retrievalQueue")),
-                    List.of("DhClientLevelMixin")),
-            "DhClientLevelMixin", new Hook("com.seibel.distanthorizons.core.level.DhClientLevel",
+                    List.of("DhClientLevelMixin"))),
+            Map.entry("DhClientLevelMixin", new Hook("com.seibel.distanthorizons.core.level.DhClientLevel",
                     "client-side generation in multiplayer",
                     List.of(Requirement.member("shouldDoWorldGen"), Requirement.member("networkState"),
                             Requirement.member("levelWrapper"), Requirement.member("clientside")),
-                    List.of("AbstractLodRequestStateMixin")),
-            "FullDataSourceV2Mixin", new Hook("com.seibel.distanthorizons.core.dataObjects.fullData.sources.FullDataSourceV2",
+                    List.of("AbstractLodRequestStateMixin"))),
+            Map.entry("FullDataSourceV2Mixin", new Hook("com.seibel.distanthorizons.core.dataObjects.fullData.sources.FullDataSourceV2",
                     "keeping coarse terrain while finer tiles generate",
                     List.of(Requirement.member("updateFromOneBelowDetailLevel"), Requirement.member("getPos"),
                             Requirement.member("dataPoints"), Requirement.member("columnGenerationSteps"),
                             Requirement.member("columnWorldCompressionMode")),
-                    List.of()),
-            "FullDataToRenderDataTransformerMixin", new Hook("com.seibel.distanthorizons.core.dataObjects.transformers.FullDataToRenderDataTransformer",
+                    List.of())),
+            Map.entry("FullDataToRenderDataTransformerMixin", new Hook("com.seibel.distanthorizons.core.dataObjects.transformers.FullDataToRenderDataTransformer",
                     "soft plant colours",
                     List.of(Requirement.calls("setRenderColumnView", "getBlockColor", 4),
                             Requirement.calls("setRenderColumnView", "setAlpha", 2),
                             Requirement.calls("setRenderColumnView", "getMaterialId", 2)),
-                    List.of()),
-            "LodQuadTreeMixin", new Hook("com.seibel.distanthorizons.core.render.QuadTree.LodQuadTree",
+                    List.of())),
+            Map.entry("FullDataToRenderDataTransformerV34Mixin", new Hook("com.seibel.distanthorizons.core.dataObjects.transformers.FullDataToRenderDataTransformer",
+                    "soft plant colours",
+                    List.of(Requirement.calls("setRenderColumnView", "getBlockColor", 6),
+                            Requirement.calls("setRenderColumnView", "setAlpha", 2),
+                            Requirement.calls("setRenderColumnView", "getMaterialId", 2)),
+                    List.of())),
+            Map.entry("LodQuadTreeMixin", new Hook("com.seibel.distanthorizons.core.render.QuadTree.LodQuadTree",
                     "no vanishing terrain while LODs change detail",
                     List.of(Requirement.member("onDesiredDetailLevel"), Requirement.member("tickNodeHolder"),
                             Requirement.member("updateAllRenderSections"), Requirement.member("calcExpectedDetailLevel"),
@@ -80,30 +86,38 @@ public final class DhMixinPlugin implements IMixinConfigPlugin {
                             Requirement.member("minRootRenderDetailLevel"), Requirement.member("queuePosToReload"),
                             Requirement.member("sectionsToReload"), Requirement.member("requeueAllRetrievalTasksRef"),
                             Requirement.member("close"), Requirement.member("startQueuedRetrievalTasks")),
-                    List.of("LodRenderSectionMixin", "QuadTreeTickNodeHolderMixin")),
-            "LodRenderSectionMixin", new Hook("com.seibel.distanthorizons.core.render.QuadTree.LodRenderSection",
+                    List.of("LodRenderSectionMixin", "QuadTreeTickNodeHolderMixin"))),
+            Map.entry("LodRenderSectionMixin", new Hook("com.seibel.distanthorizons.core.render.QuadTree.LodRenderSection",
                     "no vanishing terrain while LODs change detail",
                     List.of(Requirement.member("getAndBuildRenderData")),
-                    List.of("LodQuadTreeMixin")),
-            "WorldGenerationQueueMixin", new Hook("com.seibel.distanthorizons.core.generation.queues.WorldGenerationQueue",
+                    List.of("LodQuadTreeMixin"))),
+            Map.entry("WorldGenerationQueueMixin", new Hook("com.seibel.distanthorizons.core.generation.queues.WorldGenerationQueue",
                     "more tiles under way at a time",
                     List.of(Requirement.member("isGeneratorBusy"), Requirement.member("generator"),
                             Requirement.member("startAndSetTargetPos"),
                             Requirement.member("inProgressGenTasksByLodPos")),
-                    List.of()),
-            "FullDataSourceProviderV2Mixin", new Hook("com.seibel.distanthorizons.core.file.fullDatafile.V2.FullDataSourceProviderV2",
+                    List.of())),
+            Map.entry("FullDataSourceProviderV2Mixin", new Hook("com.seibel.distanthorizons.core.file.fullDatafile.V2.FullDataSourceProviderV2",
                     "no walls where the detail level changes",
                     List.of(Requirement.member("getAdjForDirection")),
-                    List.of()),
-            "ServerLodRequestStateMixin", new Hook("com.seibel.distanthorizons.core.level.ServerLevelModule$LodRequestState",
+                    List.of())),
+            Map.entry("ServerLodRequestStateMixin", new Hook("com.seibel.distanthorizons.core.level.ServerLevelModule$LodRequestState",
                     "waiting for the generator when a level starts",
                     List.of(Requirement.member("createRetrievalQueue")),
-                    List.of()),
-            "QuadTreeTickNodeHolderMixin", new Hook("com.seibel.distanthorizons.core.render.QuadTree.QuadTreeTickNodeHolder",
+                    List.of())),
+            Map.entry("QuadTreeTickNodeHolderMixin", new Hook("com.seibel.distanthorizons.core.render.QuadTree.QuadTreeTickNodeHolder",
                     "no vanishing terrain while LODs change detail",
                     List.of(Requirement.member("getWorldGenNodesNearToFar"), Requirement.member("clear")),
-                    List.of("LodQuadTreeMixin"))
+                    List.of("LodQuadTreeMixin")))
     );
+
+    /**
+     * Versions of one hook for different DH versions: a version that does not match is skipped without a warning when
+     * another one does.
+     */
+    private static final Map<String, String> OTHER_VERSION = Map.of(
+            "FullDataToRenderDataTransformerMixin", "FullDataToRenderDataTransformerV34Mixin",
+            "FullDataToRenderDataTransformerV34Mixin", "FullDataToRenderDataTransformerMixin");
 
     /** Per mixin: missing requirements, empty when it can be applied. */
     private static final Map<String, List<String>> MISSING = new ConcurrentHashMap<>();
@@ -142,6 +156,10 @@ public final class DhMixinPlugin implements IMixinConfigPlugin {
                 LOGGER.info("DH Turbo hook {} matches Distant Horizons {}", mixin, dhVersion());
             }
             return true;
+        }
+        String otherVersion = OTHER_VERSION.get(mixin);
+        if (otherVersion != null && missing(otherVersion).isEmpty()) {
+            return false;
         }
         LOGGER.warn("Distant Horizons {} is not what DH Turbo was made for: {} is off ({} skipped, missing {})",
                 dhVersion(), hook.feature, mixin, String.join(", ", missing));

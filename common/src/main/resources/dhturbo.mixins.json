@@ -19,7 +19,8 @@
     "QuadTreeTickNodeHolderMixin",
     "DhClientLevelMixin",
     "AbstractLodRequestStateMixin",
-    "FullDataToRenderDataTransformerMixin"
+    "FullDataToRenderDataTransformerMixin",
+    "FullDataToRenderDataTransformerV34Mixin"
   ],
   "injectors": {
     "defaultRequire": 0

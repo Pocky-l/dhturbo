@@ -33,8 +33,8 @@
 | 1.21.1 | NeoForge, Fabric | branch `main` |
 | 1.20.1 | [Forge](https://files.minecraftforge.net), Fabric | branch `1.20.1` |
 
-Every version needs [Distant Horizons](https://www.curseforge.com/minecraft/mc-mods/distant-horizons) 3.3 for its Minecraft
-version (3.3.3 or a later 3.3). On Fabric it also needs [Fabric API](https://www.curseforge.com/minecraft/mc-mods/fabric-api) and
+Every version needs [Distant Horizons](https://www.curseforge.com/minecraft/mc-mods/distant-horizons) 3.3.3 or newer (3.4
+works too) for its Minecraft version. On Fabric it also needs [Fabric API](https://www.curseforge.com/minecraft/mc-mods/fabric-api) and
 [Forge Config API Port](https://www.curseforge.com/minecraft/mc-mods/forge-config-api-port).
 
 ## Features
@@ -135,7 +135,7 @@ is not changed. Options that change how terrain is drawn take effect the next ti
 1. Install [NeoForge](https://neoforged.net) or [Fabric](https://fabricmc.net), or [Forge](https://files.minecraftforge.net) on
    Minecraft 1.20.1. On Fabric add [Fabric API](https://www.curseforge.com/minecraft/mc-mods/fabric-api) and
    [Forge Config API Port](https://www.curseforge.com/minecraft/mc-mods/forge-config-api-port).
-2. Install [Distant Horizons](https://www.curseforge.com/minecraft/mc-mods/distant-horizons) 3.3 (3.3.3 or a later 3.3).
+2. Install [Distant Horizons](https://www.curseforge.com/minecraft/mc-mods/distant-horizons) 3.3.3 or newer (3.4 works too).
 3. Put the mod for your version into the `mods` folder: on the client for singleplayer; on the server and the clients for multiplayer.
    Distant Horizons is needed on the clients; on the server it is optional.
 
@@ -221,6 +221,10 @@ The jar is written to `build/libs/`. `./gradlew runGameTestServer` runs the game
   <tr>
     <td width="56"><a href="https://www.curseforge.com/minecraft/mc-mods/hands-on-delight"><img src="docs/more-mods/handson_delight.png" width="48" alt="Hands-On Delight"></a></td>
     <td><a href="https://www.curseforge.com/minecraft/mc-mods/hands-on-delight"><b>Hands-On Delight</b></a> - cook in Farmer's Delight with your own hands, right on its blocks (<a href="https://github.com/Pocky-l/handson-delight">source</a>)</td>
+  </tr>
+  <tr>
+    <td width="56"><a href="https://www.curseforge.com/minecraft/mc-mods/hands-on-fishing"><img src="docs/more-mods/handson_fishing.png" width="48" alt="Hands-On Fishing"></a></td>
+    <td><a href="https://www.curseforge.com/minecraft/mc-mods/hands-on-fishing"><b>Hands-On Fishing</b></a> - build your fishing rod by hand and reel in live fish, on Aquaculture 2 (<a href="https://github.com/Pocky-l/handson-fishing">source</a>)</td>
   </tr>
   <tr>
     <td width="56"><a href="https://www.curseforge.com/minecraft/mc-mods/hands-on-furniture"><img src="docs/more-mods/handson_furniture.png" width="48" alt="Hands-On Furniture"></a></td>
