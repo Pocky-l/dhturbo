@@ -20,7 +20,7 @@ import com.pockyl.dhturbo.client.PlantTint;
  * Soft plant colours in LOD columns ({@link PlantTint}). Call sites in DH 3.3's {@code setRenderColumnView}, in order:
  * {@code getBlockColor} of a snow layer (0), a water surface plant (1), a skipped block (2) and a drawn block (3);
  * {@code ColorUtil.setAlpha} for snow (0) and for "tint the block below" (1); {@code getMaterialId} for the ice check
- * (0) and for the data point (1).
+ * (0) and for the data point (1). DH 3.4 has its own version: {@code FullDataToRenderDataTransformerV34Mixin}.
  */
 @Mixin(value = FullDataToRenderDataTransformer.class, remap = false)
 abstract class FullDataToRenderDataTransformerMixin {
@@ -33,67 +33,30 @@ abstract class FullDataToRenderDataTransformerMixin {
 
     @Inject(method = "setRenderColumnView", at = @At("HEAD"))
     private static void dhturbo$startColumn(CallbackInfo callback) {
-        if (!PlantTint.broken()) {
-            PlantTint.startColumn();
-        }
+        PlantTint.onColumn();
     }
 
     @WrapOperation(method = "setRenderColumnView", at = @At(value = "INVOKE", target = GET_BLOCK_COLOR, ordinal = 2))
     private static int dhturbo$skippedColor(IClientLevelWrapper level, DhBlockPos pos, IBiomeWrapper biome,
                                             FullDataSourceV2 source, IBlockStateWrapper block, Operation<Integer> original) {
-        int color = original.call(level, pos, biome, source, block);
-        if (!PlantTint.broken()) {
-            try {
-                PlantTint.ignoredColor(block, color);
-            } catch (Throwable e) {
-                PlantTint.fail(e);
-            }
-        }
-        return color;
+        return PlantTint.onIgnoredColor(block, original.call(level, pos, biome, source, block));
     }
 
     @WrapOperation(method = "setRenderColumnView", at = @At(value = "INVOKE",
             target = "Lcom/seibel/distanthorizons/coreapi/util/ColorUtil;setAlpha(II)I", ordinal = 1))
     private static int dhturbo$tintBelow(int color, int alpha, Operation<Integer> original) {
-        int painted = original.call(color, alpha);
-        if (PlantTint.broken()) {
-            return painted;
-        }
-        try {
-            return PlantTint.tintBelow(painted);
-        } catch (Throwable e) {
-            PlantTint.fail(e);
-            return painted;
-        }
+        return PlantTint.onTintBelow(original.call(color, alpha));
     }
 
     @WrapOperation(method = "setRenderColumnView", at = @At(value = "INVOKE", target = GET_BLOCK_COLOR, ordinal = 3))
     private static int dhturbo$drawnColor(IClientLevelWrapper level, DhBlockPos pos, IBiomeWrapper biome,
                                           FullDataSourceV2 source, IBlockStateWrapper block, Operation<Integer> original) {
-        int color = original.call(level, pos, biome, source, block);
-        if (PlantTint.broken()) {
-            return color;
-        }
-        try {
-            return PlantTint.groundColor(block, color);
-        } catch (Throwable e) {
-            PlantTint.fail(e);
-            return color;
-        }
+        return PlantTint.onGroundColor(block, original.call(level, pos, biome, source, block));
     }
 
     @WrapOperation(method = "setRenderColumnView", at = @At(value = "INVOKE",
             target = "Lcom/seibel/distanthorizons/core/wrapperInterfaces/block/IBlockStateWrapper;getMaterialId()B", ordinal = 1))
     private static byte dhturbo$material(IBlockStateWrapper block, Operation<Byte> original) {
-        byte material = original.call(block);
-        if (PlantTint.broken()) {
-            return material;
-        }
-        try {
-            return PlantTint.material(material);
-        } catch (Throwable e) {
-            PlantTint.fail(e);
-            return material;
-        }
+        return PlantTint.onMaterial(original.call(block));
     }
 }
