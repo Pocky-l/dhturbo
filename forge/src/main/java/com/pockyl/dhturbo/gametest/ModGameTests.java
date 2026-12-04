@@ -142,6 +142,9 @@ public final class ModGameTests {
             int tilesAcross = diameter / (64 << level);
             if (tilesAcross > 6 || tilesAcross < 3) {
                 helper.fail("A view of " + diameter + " blocks starts " + tilesAcross + " tiles across, at level " + level);
+            } else if (HorizonFill.firstShift(level) > 2) {
+                helper.fail("Previews of a view " + diameter + " blocks across start " + HorizonFill.firstShift(level)
+                        + " levels coarser than wished");
             }
         }
         long settled = System.nanoTime() - 1_000_000_000L;
