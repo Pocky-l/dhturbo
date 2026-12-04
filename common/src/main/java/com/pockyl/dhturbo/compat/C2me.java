@@ -17,7 +17,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * cannot be rewritten with this mod's column caches (0.4 on 1.21.1: {@code ClassCastException}; 0.3.6 on 1.21.11:
  * "Unsupported transformation"), so the generator gave up. Some versions keep the wired vanilla router
  * ({@code c2me$getOriginalNoiseRouter}); otherwise it is wired again from the settings ({@link NoiseWiring}). Both
- * compute the same values. Reflection only: C2ME is optional.
+ * compute the same values. SuperChunk bundles C2ME under its own package. Reflection only: C2ME is optional.
  */
 public final class C2me {
     private static final String PACKAGE = "com.ishland.c2me.";
