@@ -24,6 +24,8 @@ import com.pockyl.dhturbo.surface.noise.BiomeIndex;
 import com.pockyl.dhturbo.surface.noise.BiomeLookup;
 import com.pockyl.dhturbo.surface.noise.DensityCompiler;
 import com.pockyl.dhturbo.surface.noise.Node;
+import com.pockyl.dhturbo.terrain.CpuTerrainBackend;
+import com.pockyl.dhturbo.terrain.TerrainBackend;
 import com.pockyl.dhturbo.world.version.WorldgenApi;
 
 import org.jetbrains.annotations.Nullable;
@@ -381,6 +383,16 @@ public final class SurfaceSampler {
 
     public int cellHeight() {
         return cellHeight;
+    }
+
+    /** Evaluates the unstripped (real) density at a single block position for secondary surface checks. */
+    public double finalDensity(int x, int y, int z) {
+        return noises.get().realDensity.at(x, y, z);
+    }
+
+    /** Returns a shared {@link TerrainBackend} backed by this sampler. */
+    public TerrainBackend asBackend() {
+        return new CpuTerrainBackend(this);
     }
 
     /** Prepares further random states of this world (structures) like the sampler's own. */
