@@ -4,6 +4,11 @@ All notable changes to this mod are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.4] - 2026-12-07
+### Fixed
+- With Distant Horizons 3.4, distant terrain did not load in multiplayer when this mod was also on the client
+  ([#9](https://github.com/Pocky-l/dhturbo/issues/9)).
+
 ## [1.6.3] - 2026-12-04
 ### Changed
 - A new world's first picture of the distant terrain is only a step or two coarser than the finished one, with no huge
