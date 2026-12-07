@@ -57,6 +57,10 @@ public final class DhMixinPlugin implements IMixinConfigPlugin {
                     List.of(Requirement.member("shouldDoWorldGen"), Requirement.member("networkState"),
                             Requirement.member("levelWrapper"), Requirement.member("clientside")),
                     List.of("AbstractLodRequestStateMixin"))),
+            Map.entry("RemoteFullDataSourceProviderMixin", new Hook("com.seibel.distanthorizons.core.file.fullDatafile.RemoteFullDataSourceProvider",
+                    "client-side generation in multiplayer",
+                    List.of(Requirement.member("isRetrievalAllowed")),
+                    List.of())),
             Map.entry("FullDataSourceV2Mixin", new Hook("com.seibel.distanthorizons.core.dataObjects.fullData.sources.FullDataSourceV2",
                     "keeping coarse terrain while finer tiles generate",
                     List.of(Requirement.member("updateFromOneBelowDetailLevel"), Requirement.member("getPos"),
@@ -119,6 +123,12 @@ public final class DhMixinPlugin implements IMixinConfigPlugin {
             "FullDataToRenderDataTransformerMixin", "FullDataToRenderDataTransformerV34Mixin",
             "FullDataToRenderDataTransformerV34Mixin", "FullDataToRenderDataTransformerMixin");
 
+    /**
+     * Mixins that fix something only some DH versions have: skipped without a warning when the target lacks it (DH 3.3
+     * has no {@code isRetrievalAllowed} to fix).
+     */
+    private static final Set<String> ONLY_WHERE_NEEDED = Set.of("RemoteFullDataSourceProviderMixin");
+
     /** Per mixin: missing requirements, empty when it can be applied. */
     private static final Map<String, List<String>> MISSING = new ConcurrentHashMap<>();
 
@@ -158,7 +168,7 @@ public final class DhMixinPlugin implements IMixinConfigPlugin {
             return true;
         }
         String otherVersion = OTHER_VERSION.get(mixin);
-        if (otherVersion != null && missing(otherVersion).isEmpty()) {
+        if (otherVersion != null && missing(otherVersion).isEmpty() || ONLY_WHERE_NEEDED.contains(mixin)) {
             return false;
         }
         LOGGER.warn("Distant Horizons {} is not what DH Turbo was made for: {} is off ({} skipped, missing {})",

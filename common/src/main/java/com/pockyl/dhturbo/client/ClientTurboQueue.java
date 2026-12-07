@@ -54,8 +54,14 @@ public final class ClientTurboQueue implements IFullDataSourceRetrievalQueue {
         }
     }
 
-    private boolean generating() {
+    /** Whether this client generates the level's LODs, rather than downloading them from a server running DH. */
+    public boolean generating() {
         return ClientGeneration.active(level);
+    }
+
+    /** DH's own download queue, which this one wraps. */
+    public IFullDataSourceRetrievalQueue remote() {
+        return remote;
     }
 
     @Override
