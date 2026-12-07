@@ -17,6 +17,7 @@
     "QuadTreeTickNodeHolderMixin",
     "DhClientLevelMixin",
     "AbstractLodRequestStateMixin",
+    "RemoteFullDataSourceProviderMixin",
     "FullDataToRenderDataTransformerMixin",
     "FullDataToRenderDataTransformerV34Mixin"
   ],
