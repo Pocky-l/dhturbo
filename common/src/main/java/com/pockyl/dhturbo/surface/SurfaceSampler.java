@@ -18,6 +18,9 @@ import net.minecraft.world.level.levelgen.NoiseSettings;
 import net.minecraft.world.level.levelgen.RandomState;
 
 import com.pockyl.dhturbo.compat.C2me;
+import com.pockyl.dhturbo.terrain.CpuTerrainBackend;
+import com.pockyl.dhturbo.terrain.DensityFunctionResolver;
+import com.pockyl.dhturbo.terrain.TerrainBackend;
 import com.pockyl.dhturbo.world.version.WorldgenApi;
 
 import java.util.ArrayList;
@@ -82,7 +85,7 @@ public final class SurfaceSampler {
         binder.bind(randomState);
         this.biomeSource = biomeSource;
         // Wired as vanilla does it: C2ME's compiled router cannot be rewritten with our column caches.
-        NoiseRouter wiredRouter = C2me.router(randomState, surfaceSettings, seed);
+        NoiseRouter wiredRouter = DensityFunctionResolver.resolveUncompiledRouter(randomState, surfaceSettings, seed);
         DensityFunction strippedFinal = wiredRouter.finalDensity();
         DensityFunction wired = signal(strippedFinal, settings.noiseSettings());
         this.noises = ThreadLocal.withInitial(() -> new ColumnNoises(wired, wiredRouter));
@@ -101,8 +104,10 @@ public final class SurfaceSampler {
         NoiseGeneratorSettings realSettings = withFinalDensity(settings, realInner != null ? realInner : router.finalDensity());
         RandomState realState = RandomState.create(realSettings, registries.lookupOrThrow(Registries.NOISE), seed);
         binder.bind(realState);
-        DensityFunction realWired = C2me.router(realState, realSettings, seed).finalDensity();
-        this.realDensity = ThreadLocal.withInitial(() -> realWired.mapAll(new ColumnCachingVisitor()));
+        NoiseRouter realRouter = DensityFunctionResolver.resolveUncompiledRouter(realState, realSettings, seed);
+        DensityFunction realWired = realRouter.finalDensity();
+        this.realDensity = ThreadLocal.withInitial(() -> DensityFunctionResolver.safeMapAll(
+                realWired, new ColumnCachingVisitor(), realState, realSettings, seed));
         this.finalFromProbe = wired != strippedFinal && realInner != null
                 ? ThreadLocal.withInitial(() -> Probe.into(strippedFinal))
                 : null;
@@ -338,6 +343,16 @@ public final class SurfaceSampler {
 
     public int cellHeight() {
         return cellHeight;
+    }
+
+    /** Evaluates the unstripped (real) density at a single block position for secondary surface checks. */
+    public double finalDensity(int x, int y, int z) {
+        return realDensity.get().compute(new DensityFunction.SinglePointContext(x, y, z));
+    }
+
+    /** Returns a shared {@link TerrainBackend} backed by this sampler. */
+    public TerrainBackend asBackend() {
+        return new CpuTerrainBackend(this);
     }
 
     /** Prepares further random states of this world (structures) like the sampler's own. */
