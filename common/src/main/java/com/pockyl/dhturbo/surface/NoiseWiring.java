@@ -43,6 +43,16 @@ public final class NoiseWiring implements DensityFunction.Visitor {
         return settings.noiseRouter().mapAll(new NoiseWiring(state, settings, seed));
     }
 
+    /** Whether the router can be rewritten with this mod's column caches; a compiler's own functions refuse or break. */
+    public static boolean rewritable(NoiseRouter router) {
+        try {
+            router.mapAll(new ColumnCachingVisitor());
+            return true;
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
     private RandomSource newLegacyInstance(long offset) {
         return new LegacyRandomSource(seed + offset);
     }
