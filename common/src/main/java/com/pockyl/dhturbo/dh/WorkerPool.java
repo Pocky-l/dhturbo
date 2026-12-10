@@ -58,8 +58,15 @@ public final class WorkerPool {
      * Distant Horizons' own threads. Otherwise, on a busy machine, they get what everything else leaves over.
      */
     public static void urgent(boolean urgent) {
-        workerPriority = urgent ? Thread.NORM_PRIORITY : WORKER_PRIORITY;
-        WORKERS.forEach(worker -> worker.setPriority(workerPriority));
+        int priority = urgent ? Thread.NORM_PRIORITY : WORKER_PRIORITY;
+        workerPriority = priority;
+        for (Thread worker : WORKERS) {
+            if (worker.isAlive()) {
+                worker.setPriority(priority);
+            } else {
+                WORKERS.remove(worker);
+            }
+        }
     }
 
     private static ForkJoinPool create(int threads) {
@@ -69,16 +76,32 @@ public final class WorkerPool {
     private static ForkJoinPool create(int threads, String name, int priority) {
         AtomicInteger counter = new AtomicInteger();
         return new ForkJoinPool(threads, forkJoinPool -> {
-            ForkJoinWorkerThread thread = ForkJoinPool.defaultForkJoinWorkerThreadFactory.newThread(forkJoinPool);
+            ForkJoinWorkerThread thread = priority < 0
+                    ? new TrackedWorkerThread(forkJoinPool)
+                    : ForkJoinPool.defaultForkJoinWorkerThreadFactory.newThread(forkJoinPool);
             thread.setName(name + counter.incrementAndGet());
             thread.setDaemon(true);
-            if (priority < 0) {
-                thread.setPriority(workerPriority);
-                WORKERS.add(thread);
-            } else {
-                thread.setPriority(priority);
-            }
+            thread.setPriority(priority < 0 ? workerPriority : priority);
             return thread;
         }, null, false);
+    }
+
+    private static final class TrackedWorkerThread extends ForkJoinWorkerThread {
+        TrackedWorkerThread(ForkJoinPool pool) {
+            super(pool);
+        }
+
+        @Override
+        protected void onStart() {
+            super.onStart();
+            WORKERS.add(this);
+            setPriority(workerPriority);
+        }
+
+        @Override
+        protected void onTermination(Throwable exception) {
+            WORKERS.remove(this);
+            super.onTermination(exception);
+        }
     }
 }
