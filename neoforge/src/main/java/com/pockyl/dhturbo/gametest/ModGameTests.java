@@ -30,6 +30,7 @@ import net.minecraft.world.level.levelgen.FlatLevelSource;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
 import net.minecraft.world.level.levelgen.RandomState;
+import net.minecraft.util.KeyDispatchDataCodec;
 import net.minecraft.world.level.levelgen.DensityFunction;
 import net.minecraft.world.level.levelgen.NoiseRouter;
 import net.minecraft.resources.ResourceKey;
@@ -48,6 +49,7 @@ import com.pockyl.dhturbo.surface.ColumnBuilder;
 import com.pockyl.dhturbo.surface.ExactChunks;
 import com.pockyl.dhturbo.surface.FakeTrees;
 import com.pockyl.dhturbo.surface.GroundCover;
+import com.pockyl.dhturbo.surface.NoiseWiring;
 import com.pockyl.dhturbo.surface.ProfileTerrain;
 import com.pockyl.dhturbo.surface.RealLakes;
 import com.pockyl.dhturbo.surface.RealStructures;
@@ -1011,6 +1013,47 @@ public final class ModGameTests {
             }
         }
         helper.succeed();
+    }
+
+    /** A noise compiler this mod does not know by name is told by its router refusing to be rewritten. */
+    @GameTest(template = "empty")
+    public static void compiledRoutersAreRecognised(GameTestHelper helper) {
+        NoiseRouter plain = helper.getLevel().registryAccess().lookupOrThrow(Registries.NOISE_SETTINGS)
+                .getOrThrow(NoiseGeneratorSettings.OVERWORLD).value().noiseRouter();
+        NoiseRouter compiled = new NoiseRouter(plain.barrierNoise(), plain.fluidLevelFloodednessNoise(), plain.fluidLevelSpreadNoise(),
+                plain.lavaNoise(), plain.temperature(), plain.vegetation(), plain.continents(), plain.erosion(), plain.depth(),
+                plain.ridges(), plain.preliminarySurfaceLevel(), new Compiled(), plain.veinToggle(), plain.veinRidged(),
+                plain.veinGap());
+        helper.assertTrue(NoiseWiring.rewritable(plain), "the game's own router is rewritten");
+        helper.assertFalse(NoiseWiring.rewritable(compiled), "a compiled one is not");
+        helper.succeed();
+    }
+
+    private static final class Compiled implements DensityFunction.SimpleFunction {
+        @Override
+        public double compute(FunctionContext context) {
+            return 0;
+        }
+
+        @Override
+        public DensityFunction mapAll(Visitor visitor) {
+            throw new UnsupportedOperationException("Unsupported transformation");
+        }
+
+        @Override
+        public double minValue() {
+            return 0;
+        }
+
+        @Override
+        public double maxValue() {
+            return 0;
+        }
+
+        @Override
+        public KeyDispatchDataCodec<? extends DensityFunction> codec() {
+            throw new UnsupportedOperationException();
+        }
     }
 
     /** Columns a cell or more apart stand on cell corners: each must have its own search's height, not a lerp. */
