@@ -4,6 +4,11 @@ All notable changes to this mod are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+### Fixed
+- Worker threads that have finished no longer pile up over a long session (thanks to rianfalltwilight-lab,
+  [#10](https://github.com/Pocky-l/dhturbo/pull/10)).
+
 ## [1.6.4] - 2026-12-07
 ### Fixed
 - With Distant Horizons 3.4, distant terrain did not load in multiplayer when this mod was also on the client
