@@ -1,5 +1,6 @@
 package com.pockyl.dhturbo.mixin;
 
+import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.tree.AbstractInsnNode;
 import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.MethodInsnNode;
@@ -33,14 +34,19 @@ public final class DhMixinPlugin implements IMixinConfigPlugin {
     private static final boolean DISTANT_HORIZONS = LoaderInfo.INSTANCE.isModLoaded("distanthorizons");
 
     /** Something a mixin needs in its target class. */
-    private record Requirement(String member, String callee, int calls) {
+    private record Requirement(String member, String callee, int calls, Boolean isStatic) {
         static Requirement member(String name) {
-            return new Requirement(name, null, 0);
+            return new Requirement(name, null, 0, null);
         }
 
         /** {@code calls} invocations of {@code callee} inside method {@code member}. */
         static Requirement calls(String method, String callee, int calls) {
-            return new Requirement(method, callee, calls);
+            return new Requirement(method, callee, calls, null);
+        }
+
+        /** A method that is static, or not: an injector's handler must match it. */
+        static Requirement method(String name, boolean isStatic) {
+            return new Requirement(name, null, 0, isStatic);
         }
     }
 
@@ -83,7 +89,7 @@ public final class DhMixinPlugin implements IMixinConfigPlugin {
                     "no vanishing terrain while LODs change detail",
                     List.of(Requirement.member("onDesiredDetailLevel"), Requirement.member("tickNodeHolder"),
                             Requirement.member("updateAllRenderSections"), Requirement.member("calcExpectedDetailLevel"),
-                            Requirement.member("threadPoolCanAcceptWorldGenTasks"), Requirement.member("onDetailLevelTooLow"),
+                            Requirement.member("onDetailLevelTooLow"),
                             Requirement.member("missingGenerationPosSet"), Requirement.member("queuedGenerationPosSet"),
                             Requirement.member("queueThreadRunningRef"), Requirement.member("fullDataSourceProvider"),
                             Requirement.member("blockRenderDistanceDiameter"), Requirement.member("level"),
@@ -91,6 +97,14 @@ public final class DhMixinPlugin implements IMixinConfigPlugin {
                             Requirement.member("sectionsToReload"), Requirement.member("requeueAllRetrievalTasksRef"),
                             Requirement.member("close"), Requirement.member("startQueuedRetrievalTasks")),
                     List.of("LodRenderSectionMixin", "QuadTreeTickNodeHolderMixin"))),
+            Map.entry("LodQuadTreeRequestMixin", new Hook("com.seibel.distanthorizons.core.render.QuadTree.LodQuadTree",
+                    "requests going on while the horizon fills",
+                    List.of(Requirement.method("threadPoolCanAcceptWorldGenTasks", true)),
+                    List.of("LodQuadTreeMixin"))),
+            Map.entry("LodQuadTreeRequestV341Mixin", new Hook("com.seibel.distanthorizons.core.render.QuadTree.LodQuadTree",
+                    "requests going on while the horizon fills",
+                    List.of(Requirement.method("threadPoolCanAcceptWorldGenTasks", false)),
+                    List.of("LodQuadTreeMixin"))),
             Map.entry("LodRenderSectionMixin", new Hook("com.seibel.distanthorizons.core.render.QuadTree.LodRenderSection",
                     "no vanishing terrain while LODs change detail",
                     List.of(Requirement.member("getAndBuildRenderData")),
@@ -121,7 +135,9 @@ public final class DhMixinPlugin implements IMixinConfigPlugin {
      */
     private static final Map<String, String> OTHER_VERSION = Map.of(
             "FullDataToRenderDataTransformerMixin", "FullDataToRenderDataTransformerV34Mixin",
-            "FullDataToRenderDataTransformerV34Mixin", "FullDataToRenderDataTransformerMixin");
+            "FullDataToRenderDataTransformerV34Mixin", "FullDataToRenderDataTransformerMixin",
+            "LodQuadTreeRequestMixin", "LodQuadTreeRequestV341Mixin",
+            "LodQuadTreeRequestV341Mixin", "LodQuadTreeRequestMixin");
 
     /**
      * Mixins that fix something only some DH versions have: skipped without a warning when the target lacks it (DH 3.3
@@ -190,7 +206,13 @@ public final class DhMixinPlugin implements IMixinConfigPlugin {
             }
             List<String> result = new ArrayList<>();
             for (Requirement requirement : hook.requirements) {
-                if (requirement.callee == null) {
+                if (requirement.isStatic != null) {
+                    boolean found = node.methods.stream().anyMatch(method -> method.name.equals(requirement.member)
+                            && ((method.access & Opcodes.ACC_STATIC) != 0) == requirement.isStatic);
+                    if (!found) {
+                        result.add((requirement.isStatic ? "static " : "instance ") + requirement.member);
+                    }
+                } else if (requirement.callee == null) {
                     boolean found = node.methods.stream().anyMatch(method -> method.name.equals(requirement.member))
                             || node.fields.stream().anyMatch(field -> field.name.equals(requirement.member));
                     if (!found) {

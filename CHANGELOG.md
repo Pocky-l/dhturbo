@@ -6,6 +6,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Fixed
+- The game no longer crashes on joining a world with Distant Horizons 3.4.1
+  ([#11](https://github.com/Pocky-l/dhturbo/issues/11)).
 - Worker threads that have finished no longer pile up over a long session (thanks to rianfalltwilight-lab,
   [#10](https://github.com/Pocky-l/dhturbo/pull/10)).
 

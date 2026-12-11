@@ -305,14 +305,6 @@ abstract class LodQuadTreeMixin {
         return dhturbo$filling ? new DhBlockPos2D(playerPos.x + HorizonFill.aheadX(), playerPos.z + HorizonFill.aheadZ()) : playerPos;
     }
 
-    /** While the horizon fills, requests go on although the loaders are busy building the sections the tree just made. */
-    @Inject(method = "threadPoolCanAcceptWorldGenTasks", at = @At("HEAD"), cancellable = true)
-    private static void dhturbo$keepRequesting(CallbackInfoReturnable<Boolean> callback) {
-        if (!dhturbo$broken && HorizonFill.filling()) {
-            callback.setReturnValue(true);
-        }
-    }
-
     /** A section between the top of the tree and the wanted level only counts as covering its area when it has terrain. */
     @Redirect(method = "onDetailLevelTooLow", at = @At(value = "INVOKE",
             target = "Lcom/seibel/distanthorizons/core/render/QuadTree/LodRenderSection;canRender()Z"))
