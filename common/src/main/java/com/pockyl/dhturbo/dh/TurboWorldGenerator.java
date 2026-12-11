@@ -5,6 +5,7 @@ import com.seibel.distanthorizons.api.enums.worldGeneration.EDhApiGeneratorPlan;
 import com.seibel.distanthorizons.api.enums.worldGeneration.EDhApiWorldGenerationStep;
 import com.seibel.distanthorizons.api.enums.worldGeneration.EDhApiWorldGeneratorReturnType;
 import com.seibel.distanthorizons.core.dataObjects.fullData.sources.FullDataSourceV2;
+import com.seibel.distanthorizons.core.file.fullDatafile.V2.FullDataSourceProviderV2;
 import com.seibel.distanthorizons.api.interfaces.override.worldGenerator.IDhApiWorldGenerator;
 import com.seibel.distanthorizons.api.interfaces.world.IDhApiLevelWrapper;
 import com.seibel.distanthorizons.api.objects.data.IDhApiFullDataSource;
@@ -210,6 +211,7 @@ final class TurboWorldGenerator implements IDhApiWorldGenerator {
                 throw e;
             }
             TurboActivity.finished(start);
+            preserveRealChildren(detailLevel, lodPosX, lodPosZ, dataSource);
             if (!dedicatedServer) {
                 keepToItself(dataSource);
             }
@@ -234,6 +236,45 @@ final class TurboWorldGenerator implements IDhApiWorldGenerator {
             tile.applyToParent = false;
             tile.applyToChildren = false;
         }
+    }
+
+    private void preserveRealChildren(byte detailLevel, int lodPosX, int lodPosZ, IDhApiFullDataSource dataSource) {
+        if (detailLevel <= 0 || detailLevel > 4 || !(dataSource instanceof FullDataSourceV2 targetTile)) {
+            return;
+        }
+        try {
+            FullDataSourceProviderV2 provider = this.dhServerLevel().getFullDataProvider();
+            int span = 1 << detailLevel;
+            int baseX = lodPosX * span;
+            int baseZ = lodPosZ * span;
+            ByteArrayList steps = new ByteArrayList();
+            for (int dz = 0; dz < span; dz++) {
+                for (int dx = 0; dx < span; dx++) {
+                    long childPos = DhSectionPos.encode((byte) 6, baseX + dx, baseZ + dz);
+                    steps.clear();
+                    provider.repo.getColumnGenerationStepForPos(childPos, steps);
+                    if (!hasLightStep(steps)) {
+                        continue;
+                    }
+                    try (FullDataSourceV2 childTile = provider.get(childPos)) {
+                        if (childTile != null) {
+                            targetTile.updateFromDataSource(childTile);
+                        }
+                    }
+                }
+            }
+        } catch (LinkageError | RuntimeException ignored) {
+        }
+    }
+
+    private static boolean hasLightStep(ByteArrayList steps) {
+        byte light = EDhApiWorldGenerationStep.LIGHT.value;
+        for (int i = 0; i < steps.size(); i++) {
+            if (steps.getByte(i) == light) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
