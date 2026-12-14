@@ -26,6 +26,19 @@ public final class FeatureGraphScanner {
     private FeatureGraphScanner() {
     }
 
+    /** Scan the generator's sorted features once, not the raw biome-local indices. */
+    public static boolean canopyCandidate(PlacedFeature placed) {
+        // Preserve vanilla vegetation filters. Registry selectors may contain modded children.
+        if (placed.getFeatures().noneMatch(c -> {
+            var id = net.minecraft.core.registries.BuiltInRegistries.FEATURE.getKey(c.feature());
+            return id != null && !"minecraft".equals(id.getNamespace());
+        })) return false;
+        Set<FeatureCategory> cats = FeatureClassificationRegistry.classify(placed);
+        return isVirtualReplayCandidate(GenerationStep.Decoration.VEGETAL_DECORATION, cats)
+                && (cats.contains(FeatureCategory.TREE) || cats.contains(FeatureCategory.GIANT_MUSHROOM)
+                || cats.contains(FeatureCategory.CANOPY) || cats.contains(FeatureCategory.SHRUB));
+    }
+
     public static ScanResult scan(RegistryAccess registries) {
         Registry<Biome> biomeReg = registries.registryOrThrow(Registries.BIOME);
         Registry<PlacedFeature> placedReg = registries.registryOrThrow(Registries.PLACED_FEATURE);

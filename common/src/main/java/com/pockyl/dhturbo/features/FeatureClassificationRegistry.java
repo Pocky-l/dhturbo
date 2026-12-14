@@ -100,11 +100,16 @@ public final class FeatureClassificationRegistry {
 
         // Heuristic classification by Feature registry key & class name (supports Branched, Regions Unexplored, Terralith, etc.)
         ResourceLocation key = BuiltInRegistries.FEATURE.getKey(feature);
-        String id = key != null ? key.toString().toLowerCase() : "";
-        String cls = feature.getClass().getName().toLowerCase();
+        String id = key != null ? key.toString().toLowerCase(java.util.Locale.ROOT) : "";
+        String cls = feature.getClass().getSimpleName().toLowerCase(java.util.Locale.ROOT);
         String combined = id + " " + cls;
 
-        if (combined.contains("static_tree") || combined.contains("branched") || combined.contains("tree")
+        if (combined.contains("glowshroom") || combined.contains("jellyshroom")
+                || combined.contains("largeamaranita") || combined.contains("giganticamaranita")) {
+            out.add(FeatureCategory.GIANT_MUSHROOM);
+        } else if (combined.contains("lacugrove") || combined.contains("lucernia")
+                || combined.contains("tenanea") && !combined.contains("bush")
+                || combined.contains("static_tree") || combined.contains("branched") || combined.contains("tree")
                 || combined.contains("redwood") || combined.contains("baobab") || combined.contains("willow")
                 || combined.contains("cypress") || combined.contains("palm") || combined.contains("sequoia")) {
             out.add(FeatureCategory.TREE);

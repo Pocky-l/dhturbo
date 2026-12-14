@@ -17,6 +17,25 @@ public final class AdaptiveTerrainSampler {
         this.backend = backend;
     }
 
+    /** Representative exposed floor, using the existing vertical density profile.
+     * The largest dry opening avoids selecting a roof or a narrow crack. */
+    public static int profileY(boolean[] solid, int minY, int sea) {
+        int fallback = Math.max(minY, Math.min(minY + solid.length - 1, sea));
+        int best = fallback, clearance = 0;
+        for (int i = solid.length - 1; i >= 0;) {
+            if (solid[i]) { i--; continue; }
+            int end = i + 1;
+            while (i >= 0 && !solid[i]) i--;
+            if (i < 0) break;
+            int floor = Math.max(i + 1, sea - minY);
+            if (end - floor > clearance) {
+                clearance = end - floor;
+                best = minY + floor;
+            }
+        }
+        return best;
+    }
+
     @SuppressWarnings("unchecked")
     public CompletableFuture<TerrainSamples> sampleAdaptive(TerrainRequest request, int coarseStep) {
         if (coarseStep <= 1 || request.width() < 4 || request.height() < 4) {

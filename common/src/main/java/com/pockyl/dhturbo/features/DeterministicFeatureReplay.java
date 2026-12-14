@@ -22,10 +22,14 @@ public final class DeterministicFeatureReplay {
     /**
      * Computes the exact per-chunk decoration seed and per-feature RNG matching vanilla 1.20.1.
      */
+    public static void seedFeature(WorldgenRandom random, long decorationSeed, int featureIndex, int stepIndex) {
+        random.setFeatureSeed(decorationSeed, featureIndex, stepIndex);
+    }
+
     public static WorldgenRandom featureRng(long worldSeed, int chunkX, int chunkZ, int stepIndex, int featureIndex) {
         WorldgenRandom random = new WorldgenRandom(new XoroshiroRandomSource(worldSeed));
         long decorationSeed = random.setDecorationSeed(worldSeed, chunkX << 4, chunkZ << 4);
-        random.setFeatureSeed(decorationSeed, featureIndex, stepIndex);
+        seedFeature(random, decorationSeed, featureIndex, stepIndex);
         return random;
     }
 
