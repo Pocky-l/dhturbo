@@ -41,8 +41,8 @@ works too) for its Minecraft version. On Fabric it also needs [Fabric API](https
 
 - 🚀 **Fast distant terrain** - level-of-detail terrain without generating chunks: a far tile costs about as much as a
   near one.
-- ⚡ **Horizon first** - in singleplayer the whole view of a new world is there about 3 seconds after you join, coarse at
-  first, then it sharpens pass by pass, starting with what you look at. Every tile is done in under 30 seconds (6-core PC,
+- ⚡ **Horizon first** - in singleplayer the whole view of a new world is there about 3 seconds after you join, a step or
+  two coarser at first (no huge blocks up front), then it sharpens pass by pass, starting with what you look at. Every tile is done in under 30 seconds (6-core PC,
   LOD radius 256 chunks).
 - 📊 **Measured** - in Distant Horizons' own pregeneration (1 km around spawn, same world): about 7x faster than its
   default chunk generation with under a fifth of the CPU time; 94-98% of land columns have the real height at every
@@ -224,7 +224,7 @@ The jar is written to `build/libs/`. `./gradlew runGameTestServer` runs the game
   </tr>
   <tr>
     <td width="56"><a href="https://www.curseforge.com/minecraft/mc-mods/hands-on-fishing"><img src="docs/more-mods/handson_fishing.png" width="48" alt="Hands-On Fishing"></a></td>
-    <td><a href="https://www.curseforge.com/minecraft/mc-mods/hands-on-fishing"><b>Hands-On Fishing</b></a> - build your fishing rod by hand and reel in live fish, on Aquaculture 2 (<a href="https://github.com/Pocky-l/handson-fishing">source</a>)</td>
+    <td><a href="https://www.curseforge.com/minecraft/mc-mods/hands-on-fishing"><b>Hands-On Fishing</b></a> - build your fishing rod by hand and reel in live fish, alone or with other fishing mods (<a href="https://github.com/Pocky-l/handson-fishing">source</a>)</td>
   </tr>
   <tr>
     <td width="56"><a href="https://www.curseforge.com/minecraft/mc-mods/hands-on-furniture"><img src="docs/more-mods/handson_furniture.png" width="48" alt="Hands-On Furniture"></a></td>

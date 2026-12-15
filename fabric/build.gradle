@@ -3,6 +3,9 @@ plugins {
     id 'fabric-loom'
 }
 
+// Patrons in the in-game description.
+apply from: rootProject.file('gradle/supporters.gradle')
+
 // Distant Horizons runs in the dev client and servers as a real mod from their mods/ folders, as on Forge.
 configurations {
     distantHorizons {
@@ -111,7 +114,7 @@ tasks.named('processResources', ProcessResources) {
             mod_license          : mod_license,
             mod_version          : mod_version,
             mod_authors          : mod_authors,
-            mod_description      : mod_description,
+            mod_description      : describeMod('json'),
             mod_url              : mod_url,
     ]
     inputs.properties replaceProperties
