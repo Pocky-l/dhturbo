@@ -72,6 +72,10 @@ neoForge {
             programArgument '--nogui'
             systemProperty 'dhturbo.pregen', providers.gradleProperty('pregenRadius').getOrElse('64')
             systemProperty 'dhturbo.pregen.label', providers.gradleProperty('pregenLabel').getOrElse('run')
+            // -PpregenDimension=minecraft:the_nether: the dimension to pregenerate (default the overworld).
+            // -PfeatureTimes=true: time per placed feature in the report (surface/ProfileFeatures).
+            systemProperty 'dhturbo.featureTimes', providers.gradleProperty('featureTimes').getOrElse('false')
+            systemProperty 'dhturbo.pregen.dimension', providers.gradleProperty('pregenDimension').getOrElse('minecraft:overworld')
             // -PpregenExact=true: afterwards checks the exact pass through Distant Horizons' own chunk path.
             systemProperty 'dhturbo.pregen.exact', providers.gradleProperty('pregenExact').getOrElse('false')
         }

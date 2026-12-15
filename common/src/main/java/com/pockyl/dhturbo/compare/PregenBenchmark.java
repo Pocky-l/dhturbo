@@ -69,10 +69,14 @@ public final class PregenBenchmark {
             long cpuBefore = processCpuNanos();
             long tilesBefore = tiles();
             long start = System.nanoTime();
-            command(server, "dh pregen start minecraft:overworld 0 0 " + radius);
+            String dimension = System.getProperty(DhTurbo.MOD_ID + ".pregen.dimension", "minecraft:overworld");
+            command(server, "dh pregen start " + dimension + " 0 0 " + radius);
+            long peakHeap = 0;
             boolean done = false;
             while (System.nanoTime() - start < TimeUnit.MILLISECONDS.toNanos(TIMEOUT_MILLIS)) {
                 Thread.sleep(POLL_MILLIS);
+                Runtime runtime = Runtime.getRuntime();
+                peakHeap = Math.max(peakHeap, runtime.totalMemory() - runtime.freeMemory());
                 String status = command(server, "dh pregen status");
                 if (status.contains("not running")) {
                     done = true;
@@ -83,9 +87,9 @@ public final class PregenBenchmark {
             double cpuSeconds = (processCpuNanos() - cpuBefore) / 1e9;
             int side = 2 * radius;
             result = String.format(Locale.ROOT,
-                    "%s: radius %d chunks (%d chunks), %s in %.1f s, %.0f chunks/s, CPU %.0f s (%.1f cores), DH Turbo tiles %d",
-                    label, radius, side * side, done ? "done" : "TIMED OUT", seconds, side * side / seconds, cpuSeconds,
-                    cpuSeconds / seconds, tiles() - tilesBefore);
+                    "%s: %s, radius %d chunks (%d chunks), %s in %.1f s, %.0f chunks/s, CPU %.0f s (%.1f cores), DH Turbo tiles %d, heap peak %d MB",
+                    label, dimension, radius, side * side, done ? "done" : "TIMED OUT", seconds, side * side / seconds, cpuSeconds,
+                    cpuSeconds / seconds, tiles() - tilesBefore, peakHeap >> 20);
             if (Boolean.getBoolean(DhTurbo.MOD_ID + ".pregen.exact")) {
                 result += System.lineSeparator() + exactCheck(server);
             }
@@ -98,7 +102,8 @@ public final class PregenBenchmark {
         DhTurbo.LOGGER.info("[pregen] {}", result);
         try {
             Files.write(server.getServerDirectory().resolve("dhturbo-pregen.txt"),
-                    List.of(result + " | " + com.pockyl.dhturbo.surface.BuildProfile.report()),
+                    List.of(result + " | " + com.pockyl.dhturbo.surface.BuildProfile.report() + " | "
+                            + com.pockyl.dhturbo.surface.ProfileFeatures.timesReport()),
                     StandardOpenOption.CREATE, StandardOpenOption.APPEND);
         } catch (IOException e) {
             DhTurbo.LOGGER.error("[pregen] cannot write the report", e);
