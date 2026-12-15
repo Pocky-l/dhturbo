@@ -46,7 +46,7 @@ import java.util.concurrent.atomic.LongAdder;
  * over the full profile of each column, like {@link RealTrees} does on a height field. Blocks of the terrain are worked out
  * only where a feature asks, since a chunk touches a few columns and a tile holds hundreds of chunks.
  */
-final class ProfileFeatures {
+public final class ProfileFeatures {
     /** Columns at most this wide get the features; farther away they are lost in a single column anyway. */
     private static final int MAX_SPACING = 4;
     /** Under a ceiling features are denser and only seen from close by: a tile took 3.7 s with 4-block columns. */
@@ -59,6 +59,9 @@ final class ProfileFeatures {
     /** Inside the rock or too small to see. */
     private static final Set<Feature<?>> HIDDEN = Set.of(Feature.ORE, Feature.SCATTERED_ORE, Feature.SPRING, Feature.REPLACE_BLOBS);
     private static final Map<String, Boolean> REPORTED = new ConcurrentHashMap<>();
+    /** Developer switch {@code -Ddhturbo.featureTimes=true}: time spent per placed feature, for {@link #timesReport}. */
+    private static final boolean TIMED = Boolean.getBoolean(DhTurbo.MOD_ID + ".featureTimes");
+    private static final Map<String, LongAdder> TIMES = new ConcurrentHashMap<>();
 
     private final NoiseBasedChunkGenerator generator;
     private final SurfaceSampler sampler;
@@ -117,8 +120,41 @@ final class ProfileFeatures {
         }
     }
 
+    private String name(PlacedFeature feature) {
+        return String.valueOf(registries.lookupOrThrow(net.minecraft.core.registries.Registries.PLACED_FEATURE).getKey(feature));
+    }
+
+    /** The placed features that took the most time since the start, with {@code -Ddhturbo.featureTimes=true}; empty otherwise. */
+    public static String timesReport() {
+        long total = TIMES.values().stream().mapToLong(LongAdder::sum).sum();
+        if (total == 0) {
+            return "";
+        }
+        StringBuilder out = new StringBuilder(String.format(java.util.Locale.ROOT, "features %.0f s:", total / 1e9));
+        TIMES.entrySet().stream().sorted((a, b) -> Long.compare(b.getValue().sum(), a.getValue().sum())).limit(15)
+                .forEach(e -> out.append(String.format(java.util.Locale.ROOT, " %s %.0f%%;", e.getKey(), 100.0 * e.getValue().sum() / total)));
+        return out.toString();
+    }
+
     private static boolean visible(PlacedFeature feature) {
-        return feature.getFeatures().noneMatch(configured -> HIDDEN.contains(configured.feature()));
+        return feature.getFeatures().noneMatch(configured -> HIDDEN.contains(configured.feature()) || fire(configured));
+    }
+
+    /**
+     * A patch of fire (the Nether's {@code patch_fire}, {@code patch_soul_fire}): single flames, too small to see at a distance,
+     * yet a fifth to two fifths of a Nether tile's feature time (GH #13).
+     */
+    private static boolean fire(net.minecraft.world.level.levelgen.feature.ConfiguredFeature<?, ?> configured) {
+        // A random patch does not list the feature it scatters among its own.
+        if (configured.config() instanceof net.minecraft.world.level.levelgen.feature.configurations.RandomPatchConfiguration patch) {
+            return patch.feature().value().getFeatures().anyMatch(ProfileFeatures::fire);
+        }
+        if (configured.config() instanceof net.minecraft.world.level.levelgen.feature.configurations.SimpleBlockConfiguration block
+                && block.toPlace() instanceof net.minecraft.world.level.levelgen.feature.stateproviders.SimpleStateProvider only) {
+            return only.getState(net.minecraft.util.RandomSource.create(0L), BlockPos.ZERO).getBlock()
+                    instanceof net.minecraft.world.level.block.BaseFireBlock;
+        }
+        return false;
     }
 
     /** Whether tiles with columns this wide get the features. */
@@ -242,6 +278,7 @@ final class ProfileFeatures {
             for (int index : features) {
                 random.setFeatureSeed(decorationSeed, index, STEPS[s].ordinal());
                 PlacedFeature feature = stepFeatures.get(s).get(index);
+                long start = TIMED ? System.nanoTime() : 0L;
                 try {
                     feature.placeWithBiomeCheck(level.view, (ChunkGenerator) generator, random, origin);
                 } catch (VirtualLevel.NoEntities e) {
@@ -251,6 +288,10 @@ final class ProfileFeatures {
                     String key = feature + ": " + e;
                     if (REPORTED.size() < 20 && REPORTED.putIfAbsent(key, Boolean.TRUE) == null) {
                         DhTurbo.LOGGER.info("Feature failed on the virtual level and is skipped there: {}", key, e);
+                    }
+                } finally {
+                    if (TIMED) {
+                        TIMES.computeIfAbsent(name(feature), k -> new LongAdder()).add(System.nanoTime() - start);
                     }
                 }
             }
