@@ -281,15 +281,33 @@ public final class ModGameTests {
         helper.succeed();
     }
 
+    /**
+     * An excluded dimension goes to Distant Horizons' own generator, and so do DH Turbo's hooks into DH: they act only in
+     * dimensions it draws (with DH, {@code DhIntegration.draws} adds DH's own settings to this check).
+     */
     @GameTest(template = "empty")
     public static void excludedDimensionsGoToDistantHorizons(GameTestHelper helper) {
         List<? extends String> configured = Config.EXCLUDED_DIMENSIONS.get();
+        String overworld = Level.OVERWORLD.identifier().toString();
+        String nether = Level.NETHER.identifier().toString();
+        String end = Level.END.identifier().toString();
         try {
-            Config.EXCLUDED_DIMENSIONS.set(List.of("minecraft:the_end"));
+            Config.EXCLUDED_DIMENSIONS.set(List.of(end));
             helper.assertTrue(Config.generates(Level.OVERWORLD), "the overworld is still generated");
             helper.assertFalse(Config.generates(Level.END), "an excluded dimension is left to Distant Horizons");
+            // As a level load with Distant Horizons does: our generator is registered in all three, the nether is
+            // then left to DH (terrain it cannot read).
+            HorizonFill.generates(overworld);
+            HorizonFill.generates(nether);
+            HorizonFill.generates(end);
+            HorizonFill.leftToDh(nether);
+            helper.assertTrue(HorizonFill.applies(overworld), "the hooks act in the overworld");
+            helper.assertFalse(HorizonFill.applies(end), "the hooks stay out of an excluded dimension");
+            helper.assertFalse(HorizonFill.applies(nether), "the hooks stay out of a dimension left to Distant Horizons");
         } finally {
             Config.EXCLUDED_DIMENSIONS.set(configured);
+            HorizonFill.leftToDh(overworld);
+            HorizonFill.leftToDh(end);
         }
         helper.succeed();
     }

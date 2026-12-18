@@ -119,7 +119,12 @@ final class TurboWorldGenerator implements IDhApiWorldGenerator {
      * {@code excluded_dimensions} or the player asked for existing chunks only.
      */
     private IDhApiWorldGenerator delegate() {
-        return Config.generates(dimension) && !DhIntegration.existingChunksOnly() ? null : dhGenerator();
+        return drawsItself() ? null : dhGenerator();
+    }
+
+    /** Whether this generator draws its tiles itself right now, rather than handing them to DH's own generator. */
+    boolean drawsItself() {
+        return Config.generates(dimension) && !DhIntegration.existingChunksOnly();
     }
 
     /** DH's own generator, created on first use; null when it cannot be created. */
