@@ -13,6 +13,7 @@ import com.seibel.distanthorizons.core.api.internal.SharedApi;
 import com.seibel.distanthorizons.core.level.AbstractDhServerLevel;
 import com.seibel.distanthorizons.core.level.DhClientServerLevel;
 import com.seibel.distanthorizons.core.level.IDhLevel;
+import com.seibel.distanthorizons.core.level.IDhServerLevel;
 import com.seibel.distanthorizons.core.world.AbstractDhWorld;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
@@ -25,6 +26,7 @@ import java.util.concurrent.TimeUnit;
 
 import com.pockyl.dhturbo.Config;
 import com.pockyl.dhturbo.DhTurbo;
+import com.pockyl.dhturbo.client.ClientLevelState;
 import com.pockyl.dhturbo.platform.Platform;
 import com.pockyl.dhturbo.surface.TerrainCheck;
 import com.pockyl.dhturbo.world.TerrainSupport;
@@ -70,9 +72,28 @@ public final class DhIntegration {
         return refiner.refined() - before;
     }
 
-    /** How many tiles may be under way at once for this generator; 0 when it is not ours or is switched off. */
+    /**
+     * How many tiles may be under way at once for this generator; 0 when it is not ours or hands its tiles to DH's own
+     * generator (switched off, an excluded dimension, existing chunks only).
+     */
     public static int tilesInFlight(Object generator) {
-        return generator instanceof TurboWorldGenerator && active() ? WorkerPool.get().getParallelism() * TILES_PER_WORKER : 0;
+        return generator instanceof TurboWorldGenerator turbo && turbo.drawsItself()
+                ? WorkerPool.get().getParallelism() * TILES_PER_WORKER : 0;
+    }
+
+    /**
+     * Whether DH Turbo draws this level's distant terrain now. DH Turbo's hooks into Distant Horizons act only there:
+     * they are made for its tiles, and in a level that DH's own generator fills (an excluded dimension, terrain DH Turbo
+     * cannot read, existing chunks only, a multiplayer level without client-side generation) they spoiled DH's LODs: over
+     * the End's void, sections that DH leaves without data kept their coarse parents on screen as plates and tall boxes.
+     */
+    public static boolean draws(IDhLevel level) {
+        if (level instanceof IDhServerLevel) {
+            // A dedicated server's level, or singleplayer's.
+            return HorizonFill.applies(level.getLevelWrapper().getDimensionName()) && generationWanted();
+        }
+        // A multiplayer client's level (DhClientLevel, which DhClientLevelMixin gives this state).
+        return level instanceof ClientLevelState state && state.dhturbo$generatesHere();
     }
 
     /** Whether DH Turbo generates; when off, its generators hand every request to DH's own generator. */
