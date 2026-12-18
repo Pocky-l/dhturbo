@@ -24,10 +24,10 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-import com.pockyl.dhturbo.Config;
 import com.pockyl.dhturbo.DhTurbo;
 import com.pockyl.dhturbo.client.EmptySectionQueue;
 import com.pockyl.dhturbo.client.RenderSectionContent;
+import com.pockyl.dhturbo.dh.DhIntegration;
 import com.pockyl.dhturbo.dh.HorizonFill;
 
 import net.minecraft.client.Minecraft;
@@ -129,6 +129,27 @@ abstract class LodQuadTreeMixin {
     /** Neighbours of changed sections and when they last got a new neighbour. */
     @Unique
     private final Map<Long, Long> dhturbo$neighbours = new ConcurrentHashMap<>();
+    /**
+     * Whether DH Turbo draws this tree's level ({@link DhIntegration#draws}), as of the last tree update. The hooks below
+     * act only then: they expect every section to be generated in the end, and where DH's own generator fills the level,
+     * sections over the void never look generated, so their coarse parents stayed on screen for good (plates and tall
+     * boxes in the End).
+     */
+    @Unique
+    private volatile boolean dhturbo$drawn;
+
+    @Inject(method = "updateAllRenderSections", at = @At("HEAD"))
+    private void dhturbo$checkGenerator(DhBlockPos2D playerPos, CallbackInfo callback) {
+        if (dhturbo$broken) {
+            return;
+        }
+        try {
+            dhturbo$drawn = DhIntegration.draws(level);
+        } catch (Throwable e) {
+            dhturbo$drawn = false;
+            dhturbo$fail(e);
+        }
+    }
 
     /**
      * DH rebuilds a changed section and its four neighbours at once, and neighbours only for the faces along their shared
@@ -137,7 +158,7 @@ abstract class LodQuadTreeMixin {
      */
     @Inject(method = "queuePosToReload", at = @At("HEAD"), cancellable = true)
     private void dhturbo$deferNeighbours(long pos, CallbackInfo callback) {
-        if (dhturbo$broken || !Config.ENABLED.get()) {
+        if (dhturbo$broken || !dhturbo$drawn) {
             return;
         }
         try {
@@ -165,7 +186,7 @@ abstract class LodQuadTreeMixin {
         }
         // Also when the hooks are off: these sections wait for a rebuild nobody else will start.
         long now = System.nanoTime();
-        long delay = dhturbo$broken ? 0 : NEIGHBOUR_DELAY_NANOS;
+        long delay = dhturbo$broken || !dhturbo$drawn ? 0 : NEIGHBOUR_DELAY_NANOS;
         dhturbo$neighbours.entrySet().removeIf(entry -> {
             if (now - entry.getValue() < delay) {
                 return false;
@@ -262,8 +283,8 @@ abstract class LodQuadTreeMixin {
      */
     @Unique
     private boolean dhturbo$unseenGround(DhBlockPos2D playerPos) {
-        if (!Config.ENABLED.get() || !(level instanceof DhClientServerLevel)
-                || !HorizonFill.applies(level.getLevelWrapper().getDimensionName())) {
+        // Asked here rather than read from dhturbo$drawn: this runs on the first update, maybe before that was set.
+        if (!(level instanceof DhClientServerLevel) || !DhIntegration.draws(level)) {
             return false;
         }
         int radius = Math.max(blockRenderDistanceDiameter / 6, UNSEEN_RING_BLOCKS);
@@ -309,7 +330,7 @@ abstract class LodQuadTreeMixin {
     @Redirect(method = "onDetailLevelTooLow", at = @At(value = "INVOKE",
             target = "Lcom/seibel/distanthorizons/core/render/QuadTree/LodRenderSection;canRender()Z"))
     private boolean dhturbo$canCover(LodRenderSection section) {
-        if (dhturbo$broken || !Config.ENABLED.get() || !section.canRender()) {
+        if (dhturbo$broken || !dhturbo$drawn || !section.canRender()) {
             return section.canRender();
         }
         try {
@@ -343,7 +364,7 @@ abstract class LodQuadTreeMixin {
     @Unique
     private void keepFinerUntilReady(QuadNode<LodRenderSection> quadNode, QuadNode<LodRenderSection> parentNode,
                                      CallbackInfoReturnable<Boolean> callback) {
-        if (!Config.ENABLED.get() || renders(quadNode)
+        if (!dhturbo$drawn || renders(quadNode)
                 || !((QuadTree<?>) (Object) this).isSectionPosInBounds(quadNode.sectionPos)
                 || tickNodeHolder.getEnabledNodes().contains(parentNode)) {
             return;
