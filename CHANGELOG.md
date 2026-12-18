@@ -6,9 +6,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.6.7] - 2026-12-18
 ### Fixed
-- Dimensions listed in `excluded_dimensions`, and those Distant Horizons generates itself, no longer get broken distant
-  terrain (huge flat plates and tall boxes in the End): DH Turbo now leaves them to Distant Horizons completely (thanks to
-  Saugstaubr, [#14](https://github.com/Pocky-l/dhturbo/issues/14)).
+- Dimensions in `excluded_dimensions`, and those Distant Horizons generates itself, no longer get broken distant terrain such as huge flat plates in the End (thanks to Saugstaubr, [#14](https://github.com/Pocky-l/dhturbo/issues/14)).
 
 ## [1.6.6] - 2026-12-15
 ### Changed
