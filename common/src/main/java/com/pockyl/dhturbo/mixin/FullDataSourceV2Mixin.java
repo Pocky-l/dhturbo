@@ -13,8 +13,8 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-import com.pockyl.dhturbo.Config;
 import com.pockyl.dhturbo.DhTurbo;
+import com.pockyl.dhturbo.dh.LevelMark;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -26,15 +26,19 @@ import java.util.List;
  * columns, unconditionally. Where the finer level has no data yet, the coarse columns are replaced with nothing, so
  * terrain the player already sees ahead turns into a hole until the neighbouring fine tiles are generated too. The
  * opposite direction (coarse into fine) already keeps existing data; this does the same here: columns whose four
- * finer columns are all ungenerated keep what they had. Only while DH Turbo generates (fast fine tiles near the
- * player make it frequent), so a comparison with plain DH stays honest.
+ * finer columns are all ungenerated keep what they had. Only in levels DH Turbo draws (fast fine tiles near the player
+ * make it frequent there), so a comparison with plain DH stays honest: where DH's own generator fills the level, finer
+ * columns over the void can look ungenerated for good, and coarse columns above them would never be replaced.
  */
 @Mixin(value = FullDataSourceV2.class, remap = false)
-abstract class FullDataSourceV2Mixin {
+abstract class FullDataSourceV2Mixin implements LevelMark {
     @Unique
     private static final ThreadLocal<List<Object[]>> dhturbo$kept = ThreadLocal.withInitial(ArrayList::new);
     @Unique
     private static volatile boolean dhturbo$broken;
+    /** Set by {@code FullDataSourceProviderV2LevelMixin} when DH loads this data source; off for any other. */
+    @Unique
+    private boolean dhturbo$drawn;
 
     @Shadow
     @Final
@@ -49,11 +53,16 @@ abstract class FullDataSourceV2Mixin {
     @Shadow
     public abstract long getPos();
 
+    @Override
+    public void dhturbo$markDrawn(boolean drawn) {
+        dhturbo$drawn = drawn;
+    }
+
     @Inject(method = "updateFromOneBelowDetailLevel", at = @At("HEAD"))
     private void dhturbo$rememberCoarse(FullDataSourceV2 input, int[] remappedIds, CallbackInfoReturnable<Boolean> callback) {
         List<Object[]> kept = dhturbo$kept.get();
         kept.clear();
-        if (dhturbo$broken || !Config.ENABLED.get()) {
+        if (dhturbo$broken || !dhturbo$drawn) {
             return;
         }
         try {

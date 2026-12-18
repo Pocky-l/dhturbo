@@ -6,6 +6,7 @@
   "compatibilityLevel": "JAVA_21",
   "mixins": [
     "CappedProcessorMixin",
+    "FullDataSourceProviderV2LevelMixin",
     "FullDataSourceV2Mixin",
     "ServerLodRequestStateMixin",
     "WorldGenerationQueueMixin"
