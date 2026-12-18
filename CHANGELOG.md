@@ -4,6 +4,12 @@ All notable changes to this mod are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.7] - 2026-12-18
+### Fixed
+- Dimensions listed in `excluded_dimensions`, and those Distant Horizons generates itself, no longer get broken distant
+  terrain (huge flat plates and tall boxes in the End): DH Turbo now leaves them to Distant Horizons completely (thanks to
+  Saugstaubr, [#14](https://github.com/Pocky-l/dhturbo/issues/14)).
+
 ## [1.6.6] - 2026-12-15
 ### Changed
 - Distant Nether terrain is generated faster: the patches of fire, too small to see from afar, are no longer placed there
