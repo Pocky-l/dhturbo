@@ -46,6 +46,11 @@ abstract class DhClientLevelMixin implements ClientLevelState {
         return networkState != null && networkState.isReady();
     }
 
+    @Override
+    public boolean dhturbo$generatesHere() {
+        return !dhturbo$broken && ClientGeneration.active((DhClientLevel) (Object) this);
+    }
+
     @Inject(method = "shouldDoWorldGen", at = @At("HEAD"), cancellable = true)
     private void dhturbo$generateOnClient(CallbackInfoReturnable<Boolean> callback) {
         if (dhturbo$broken || dhturbo$serverSendsLods()) {
