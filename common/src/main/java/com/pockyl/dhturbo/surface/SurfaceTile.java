@@ -109,7 +109,8 @@ public final class SurfaceTile {
     public static SurfaceTile generate(SurfaceSampler sampler, int minX, int minZ, int spacing, int width, int stride,
                                        boolean interpolate) {
         SurfaceTile tile = new SurfaceTile(minX, minZ, spacing, width);
-        int step = Math.max(stride, Math.max(1, CELL_WIDTH / spacing));
+        int cellWidth = Math.max(1, sampler.cellWidth());
+        int step = Math.max(stride, Math.max(1, cellWidth / spacing));
         int samples = (width - 1 + step - 1) / step + 1;
         Lattice lattice = new Lattice(samples);
 
@@ -121,7 +122,7 @@ public final class SurfaceTile {
         }
         run(bands);
         // On the cell lattice (detailed tiles) columns between corners get vanilla's own interpolation of the density.
-        boolean cellLattice = interpolate && step * spacing == CELL_WIDTH;
+        boolean cellLattice = interpolate && step * spacing == cellWidth;
         if (cellLattice) {
             List<Runnable> corners = new ArrayList<>();
             for (int first = 0; first < samples; first += BAND_ROWS) {

@@ -311,7 +311,7 @@ public final class GenerationComparison {
         for (RealStructures.Built built : found) {
             ourStarts.add(built.name() + " " + built.startChunk());
         }
-        boolean profiled = ColumnBuilder.profiled(level.dimensionType());
+        boolean profiled = builder.profile() != null;
         // The coarse builds wide tiles use, from a second builder with empty caches.
         RealStructures coarse = profiled ? null : new ColumnBuilder(
                 (NoiseBasedChunkGenerator) level.getChunkSource().getGenerator(), level.registryAccess(),
@@ -337,7 +337,7 @@ public final class GenerationComparison {
                     for (Map.Entry<Structure, StructureStart> entry : chunk.getAllStarts().entrySet()) {
                         StructureStart start = entry.getValue();
                         String name = String.valueOf(registry.getKey(entry.getKey()));
-                        if (start.isValid() && (ColumnBuilder.profiled(level.dimensionType())
+                        if (start.isValid() && (profiled
                                 || entry.getKey().step() == GenerationStep.Decoration.SURFACE_STRUCTURES)
                                 && Math.abs(start.getChunkPos().x << 4) <= range
                                 && Math.abs(start.getChunkPos().z << 4) <= range
@@ -526,7 +526,7 @@ public final class GenerationComparison {
      */
     private static List<String> compareProfiles(ServerLevel level, int areas) {
         if (!(level.getChunkSource().getGenerator() instanceof NoiseBasedChunkGenerator generator)
-                || !ColumnBuilder.profiled(level.dimensionType())) {
+                || !ColumnBuilder.profiled(level.dimensionType(), generator)) {
             return List.of();
         }
         ColumnBuilder builder = new ColumnBuilder(generator, level.registryAccess(), level.dimensionType(),

@@ -117,7 +117,7 @@ public final class TerrainSupport {
         try {
             SurfaceSampler sampler = new SurfaceSampler(level.registryAccess(), noise.generatorSettings().value(),
                     noise.getBiomeSource(), level.getSeed());
-            ProfileTerrain profile = ColumnBuilder.profiled(level.dimensionType()) ? new ProfileTerrain(sampler) : null;
+            ProfileTerrain profile = ColumnBuilder.profiled(level.dimensionType(), noise) ? new ProfileTerrain(sampler) : null;
             return TerrainCheck.run(sampler, profile, generator, level.getChunkSource().randomState(), level,
                     level.getSeed()).reason();
         } catch (RuntimeException e) {

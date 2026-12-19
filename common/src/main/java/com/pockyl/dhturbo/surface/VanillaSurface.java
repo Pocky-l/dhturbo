@@ -1,5 +1,7 @@
 package com.pockyl.dhturbo.surface;
 
+import com.pockyl.dhturbo.terrain.AdaptiveTerrainSampler;
+
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
@@ -266,7 +268,8 @@ public final class VanillaSurface {
             int minY = sampler.minY();
             columnX = x;
             columnZ = z;
-            columnBiome = biome(x, Math.max(seaLevel, minY), z);
+            columnBiome = biome(x, AdaptiveTerrainSampler.profileY(solid, minY, seaLevel), z);
+            column.biome = columnBiome;
             column.bottom = minY;
             column.top = minY;
             grow(minY + solid.length);

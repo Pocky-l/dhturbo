@@ -538,12 +538,12 @@ final class VirtualLevel {
 
         @Override
         public LevelTickAccess<Block> getBlockTicks() {
-            throw unsupported("getBlockTicks");
+            return net.minecraft.world.ticks.BlackholeTickAccess.emptyLevelList();
         }
 
         @Override
         public LevelTickAccess<Fluid> getFluidTicks() {
-            throw unsupported("getFluidTicks");
+            return net.minecraft.world.ticks.BlackholeTickAccess.emptyLevelList();
         }
 
         @Override
@@ -576,7 +576,8 @@ final class VirtualLevel {
 
         @Override
         public boolean hasChunk(int chunkX, int chunkZ) {
-            throw unsupported("hasChunk");
+            // The virtual terrain provides every coordinate without loading a real chunk.
+            return true;
         }
 
         @Override

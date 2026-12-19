@@ -1,5 +1,7 @@
 package com.pockyl.dhturbo.surface;
 
+import com.pockyl.dhturbo.terrain.AdaptiveTerrainSampler;
+
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.RegistryAccess;
@@ -117,7 +119,7 @@ public final class ColumnBuilder {
                          NoiseBinder binder) {
         this.sampler = new SurfaceSampler(registries, generator.generatorSettings().value(), generator.getBiomeSource(), seed,
                 binder);
-        this.profile = profiled(dimensionType) ? new ProfileTerrain(sampler) : null;
+        this.profile = profiled(dimensionType, generator) ? new ProfileTerrain(sampler) : null;
         this.skyLight = dimensionType.hasSkyLight() ? MAX_LIGHT : 0;
         this.levelTop = Math.max(sampler.maxY(), dimensionType.minY() + dimensionType.height()) - sampler.minY();
         this.fakeTrees = Config.FAKE_TREES.get() && profile == null;
@@ -163,9 +165,17 @@ public final class ColumnBuilder {
     /**
      * Worlds whose terrain is not one surface over solid rock: no sky (the Nether, the End) or a ceiling. Their columns
      * have caverns, islands and overhangs, so they are built from the full vertical profile.
+     * A modded End can have skylight while retaining a floating-island density field.
      */
+    public static boolean profiled(DimensionType dimensionType, NoiseBasedChunkGenerator generator) {
+        return profiled(dimensionType)
+                || generator.generatorSettings().is(net.minecraft.world.level.levelgen.NoiseGeneratorSettings.END)
+                || generator.generatorSettings().value().defaultBlock().is(Blocks.END_STONE);
+    }
+
     public static boolean profiled(DimensionType dimensionType) {
-        return !dimensionType.hasSkyLight() || dimensionType.hasCeiling();
+        return !dimensionType.hasSkyLight() || dimensionType.hasCeiling()
+                || net.minecraft.world.level.Level.END.location().equals(dimensionType.effectsLocation());
     }
 
     @Nullable
@@ -394,15 +404,18 @@ public final class ColumnBuilder {
                         int z = minZ + j * spacing;
                         boolean[] solid = solids[index];
                         List<Layer> points = new ArrayList<>(16);
+                        Holder<Biome> sampled;
                         if (rules != null) {
                             VanillaSurface.Column column = rules.profileColumn(x, z, solid);
                             runs(points, column);
+                            sampled = column.biome();
                         } else {
                             plainRuns(points, solid);
+                            sampled = sampler.biome(x, AdaptiveTerrainSampler.profileY(solid, minY, sampler.seaLevel()), z);
                         }
                         RealStructures.Column structure = structures.isEmpty() ? null
                                 : RealStructures.columnFor(structures, x, z, spacing);
-                        Holder<Biome> biome = levelBiome.apply(sampler.biome(x, Math.max(sampler.seaLevel(), minY), z));
+                        Holder<Biome> biome = levelBiome.apply(sampled);
                         if (features != null && features[index] != null) {
                             overlay(points, features[index], x, z, biome);
                         }

@@ -1,5 +1,7 @@
 package com.pockyl.dhturbo.gametest;
 
+import static com.pockyl.dhturbo.terrain.AdaptiveTerrainSampler.profileY;
+
 import it.unimi.dsi.fastutil.ints.Int2ObjectRBTreeMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectSortedMap;
 import net.minecraft.core.BlockPos;
@@ -87,6 +89,35 @@ import java.util.function.UnaryOperator;
 @GameTestHolder(DhTurbo.MOD_ID)
 @PrefixGameTestTemplate(false)
 public final class ModGameTests {
+    @GameTest(template = "empty")
+    public static void floatingIslandGap(GameTestHelper helper) {
+        // Y 215 over sea level 63, both relative to the Overworld minimum of -64.
+        helper.assertTrue(com.pockyl.dhturbo.client.IslandGap.preserve(279, 128), "keep air under the island");
+        helper.assertTrue(!com.pockyl.dhturbo.client.IslandGap.preserve(128, 128), "contiguous ground");
+        helper.assertTrue(!com.pockyl.dhturbo.client.IslandGap.preserve(128, 120), "ordinary cave culling");
+        helper.succeed();
+    }
+
+    @GameTest(template = "empty")
+    public static void adaptiveBiomeElevation(GameTestHelper helper) {
+        RegistryAccess access = helper.getLevel().registryAccess();
+        var endGenerator = new NoiseBasedChunkGenerator(TheEndBiomeSource.create(access.lookupOrThrow(Registries.BIOME)),
+                access.registryOrThrow(Registries.NOISE_SETTINGS).getHolderOrThrow(NoiseGeneratorSettings.END));
+        DimensionType sky = access.registryOrThrow(Registries.DIMENSION_TYPE).getOrThrow(BuiltinDimensionTypes.OVERWORLD);
+        helper.assertTrue(ColumnBuilder.profiled(sky, endGenerator), "End terrain with skylight needs vertical profiles");
+        boolean[] column = new boolean[128];
+        java.util.Arrays.fill(column, 0, 28, true);
+        java.util.Arrays.fill(column, 90, 128, true);
+        helper.assertTrue(profileY(column, 0, 32) == 32, "sample above lava, below roof");
+        java.util.Arrays.fill(column, 0, 60, true);
+        helper.assertTrue(profileY(column, 0, 32) == 60, "sample the dry cavern floor");
+        java.util.Arrays.fill(column, false);
+        helper.assertTrue(profileY(column, -64, 0) == 0, "empty column fallback");
+        java.util.Arrays.fill(column, 70, 83, true);
+        helper.assertTrue(profileY(column, -64, 0) == 19, "floating island surface");
+        helper.succeed();
+    }
+
     private static final long SEED = 20261009L;
 
     private ModGameTests() {
