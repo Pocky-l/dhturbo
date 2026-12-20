@@ -36,6 +36,15 @@ import net.minecraft.world.level.levelgen.DensityFunction;
 import net.minecraft.world.level.levelgen.NoiseRouter;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.levelgen.flat.FlatLevelGeneratorSettings;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.level.WorldGenLevel;
+import net.minecraft.world.level.chunk.ChunkGenerator;
+import net.minecraft.world.level.levelgen.feature.ConfiguredFeature;
+import net.minecraft.world.level.levelgen.feature.Feature;
+import net.minecraft.world.level.levelgen.feature.FeaturePlaceContext;
+import net.minecraft.world.level.levelgen.feature.configurations.NoneFeatureConfiguration;
+import net.minecraft.world.level.levelgen.feature.configurations.RandomPatchConfiguration;
+import net.minecraft.world.level.levelgen.placement.PlacedFeature;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
@@ -63,6 +72,7 @@ import com.pockyl.dhturbo.surface.SurfaceDetail;
 import com.pockyl.dhturbo.surface.SurfaceSampler;
 import com.pockyl.dhturbo.surface.SurfaceTile;
 import com.pockyl.dhturbo.surface.TerrainCheck;
+import com.pockyl.dhturbo.surface.VirtualLevels;
 import com.pockyl.dhturbo.world.LevelGenInfo;
 import com.pockyl.dhturbo.world.TerrainSupport;
 import com.pockyl.dhturbo.world.WorldgenLoader;
@@ -77,6 +87,7 @@ import java.util.List;
 import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.ForkJoinPool;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.UnaryOperator;
 
 /**
@@ -88,6 +99,7 @@ import java.util.function.UnaryOperator;
 @PrefixGameTestTemplate(false)
 public final class ModGameTests {
     private static final long SEED = 20261009L;
+    private static final int PATCH_TRIES = 32;
 
     private ModGameTests() {
     }
@@ -437,6 +449,76 @@ public final class ModGameTests {
      * Jungles place several trees per chunk, often on the same spot: the second one must not grow inside the first
      * one's trunk (no logs, then vanilla's cocoa decorator crashes).
      */
+    /**
+     * Features that throw on the virtual level are caught inside their own placement (other mods wrapping placement,
+     * like Structure Essentials, log every failure they see): a patch whose flower always fails gives it up after a
+     * few tries, one whose flower fails now and then keeps placing it.
+     */
+    @GameTest(template = "empty")
+    public static void failingFeaturesAreCaughtWhereTheyArePlaced(GameTestHelper helper) {
+        ServerLevel server = helper.getLevel();
+        Holder<Biome> plains = server.registryAccess().registryOrThrow(Registries.BIOME).getHolderOrThrow(Biomes.PLAINS);
+        WorldGenLevel level = VirtualLevels.flat(70, plains, SEED, server.getMinBuildHeight(), server.getHeight(),
+                server.registryAccess(), server.dimensionType());
+        ChunkGenerator generator = server.getChunkSource().getGenerator();
+        AtomicInteger alwaysCalls = new AtomicInteger();
+        PlacedFeature always = patch(new Feature<>(NoneFeatureConfiguration.CODEC) {
+            @Override
+            public boolean place(FeaturePlaceContext<NoneFeatureConfiguration> context) {
+                alwaysCalls.incrementAndGet();
+                throw new IllegalStateException("Needs a real level");
+            }
+        });
+        AtomicInteger sometimesCalls = new AtomicInteger();
+        BlockPos[] lastPlaced = new BlockPos[1];
+        PlacedFeature sometimes = patch(new Feature<>(NoneFeatureConfiguration.CODEC) {
+            @Override
+            public boolean place(FeaturePlaceContext<NoneFeatureConfiguration> context) {
+                if (sometimesCalls.incrementAndGet() % 2 == 0) {
+                    throw new IllegalStateException("Fails here");
+                }
+                context.level().setBlock(context.origin(), Blocks.DANDELION.defaultBlockState(), 2);
+                lastPlaced[0] = context.origin().immutable();
+                return true;
+            }
+        });
+        RandomSource random = RandomSource.create(SEED);
+        int alwaysAfterFirst = -1;
+        for (int i = 0; i < 10; i++) {
+            BlockPos origin = new BlockPos(i * 32, 70, 0);
+            always.place(level, generator, random, origin);
+            sometimes.place(level, generator, random, origin);
+            if (i == 0) {
+                alwaysAfterFirst = alwaysCalls.get();
+            }
+        }
+        if (alwaysAfterFirst >= PATCH_TRIES || alwaysCalls.get() != alwaysAfterFirst) {
+            helper.fail("A feature that always fails was tried " + alwaysCalls.get() + " times (" + alwaysAfterFirst
+                    + " in the first patch of " + PATCH_TRIES + ")");
+            return;
+        }
+        if (sometimesCalls.get() != 10 * PATCH_TRIES || lastPlaced[0] == null
+                || !level.getBlockState(lastPlaced[0]).is(Blocks.DANDELION)) {
+            helper.fail("A feature that works now and then was tried " + sometimesCalls.get() + " of " + 10 * PATCH_TRIES
+                    + " times or placed nothing");
+            return;
+        }
+        if (VirtualLevels.failures(level) != alwaysAfterFirst + sometimesCalls.get() / 2 || !level.hasChunkAt(BlockPos.ZERO)) {
+            helper.fail("Failures counted " + VirtualLevels.failures(level) + ", or the virtual level lacks chunks");
+            return;
+        }
+        helper.succeed();
+    }
+
+    /** A patch like vanilla's flower patches: tries of an inline feature around the origin. */
+    private static PlacedFeature patch(Feature<NoneFeatureConfiguration> plant) {
+        Holder<ConfiguredFeature<?, ?>> inline = Holder.direct(new ConfiguredFeature<>(plant, NoneFeatureConfiguration.INSTANCE));
+        Holder<PlacedFeature> inner = Holder.direct(new PlacedFeature(inline, List.of()));
+        Holder<ConfiguredFeature<?, ?>> patch = Holder.direct(new ConfiguredFeature<>(Feature.RANDOM_PATCH,
+                new RandomPatchConfiguration(PATCH_TRIES, 7, 3, inner)));
+        return new PlacedFeature(patch, List.of());
+    }
+
     @GameTest(template = "empty", timeoutTicks = 2400)
     public static void realTreesGrowInJungles(GameTestHelper helper) {
         realTreesGrowIn(helper, BiomeTags.IS_JUNGLE, 11);

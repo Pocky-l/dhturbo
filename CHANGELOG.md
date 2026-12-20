@@ -4,6 +4,10 @@ All notable changes to this mod are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.8] - Unreleased
+### Fixed
+- With [Structure Essentials](https://www.curseforge.com/minecraft/mc-mods/structure-essentials), the log no longer fills with millions of warnings while distant terrain is drawn (thanks to ARL0CKE, [#16](https://github.com/Pocky-l/dhturbo/issues/16)).
+
 ## [1.6.7] - 2026-12-18
 ### Fixed
 - Dimensions in `excluded_dimensions`, and those Distant Horizons generates itself, no longer get broken distant terrain such as huge flat plates in the End (thanks to Saugstaubr, [#14](https://github.com/Pocky-l/dhturbo/issues/14)).
