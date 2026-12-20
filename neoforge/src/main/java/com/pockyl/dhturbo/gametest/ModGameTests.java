@@ -26,6 +26,8 @@ import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.biome.TheEndBiomeSource;
 import net.minecraft.world.level.dimension.BuiltinDimensionTypes;
 import net.minecraft.world.level.dimension.DimensionType;
+import com.google.gson.JsonObject;
+import com.mojang.serialization.JsonOps;
 import com.mojang.serialization.MapCodec;
 import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
 import net.minecraft.world.level.levelgen.FlatLevelSource;
@@ -166,6 +168,48 @@ public final class ModGameTests {
         return new NoiseBasedChunkGenerator(MultiNoiseBiomeSource.createFromPreset(registries
                 .lookupOrThrow(Registries.MULTI_NOISE_BIOME_SOURCE_PARAMETER_LIST)
                 .getOrThrow(MultiNoiseBiomeSourceParameterLists.OVERWORLD)), settings);
+    }
+
+    /**
+     * A data pack that changes only the dimension type's bottom (GH #15) must not move the distant ground: columns are
+     * handed over from the level's bottom, not the noise's.
+     */
+    @GameTest(template = "empty", timeoutTicks = 2400)
+    public static void columnsStandOnTheLevelsBottom(GameTestHelper helper) {
+        RegistryAccess registries = helper.getLevel().registryAccess();
+        DimensionType overworld = helper.getLevel().dimensionType();
+        ColumnBuilder normal = new ColumnBuilder(overworldGenerator(registries), registries, overworld, SEED,
+                UnaryOperator.identity(), null);
+        int[] expected = new int[64 * 64];
+        normal.build(0, 0, 16, 64, true, (i, j, biome, layers) -> expected[i + j * 64] = ground(layers) + overworld.minY());
+        // Deeper and shallower than the noise (-64), same top (320).
+        for (int minY : new int[]{-96, -32}) {
+            JsonObject json = DimensionType.DIRECT_CODEC.encodeStart(registries.createSerializationContext(JsonOps.INSTANCE),
+                    overworld).getOrThrow().getAsJsonObject();
+            json.addProperty("min_y", minY);
+            json.addProperty("height", 320 - minY);
+            json.addProperty("logical_height", Math.min(overworld.logicalHeight(), 320 - minY));
+            DimensionType changed = DimensionType.DIRECT_CODEC.parse(registries.createSerializationContext(JsonOps.INSTANCE),
+                    json).getOrThrow();
+            ColumnBuilder builder = new ColumnBuilder(overworldGenerator(registries), registries, changed, SEED,
+                    UnaryOperator.identity(), null);
+            int[] wrong = new int[1];
+            int[] badTop = new int[1];
+            builder.build(0, 0, 16, 64, true, (i, j, biome, layers) -> {
+                if (ground(layers) + minY != expected[i + j * 64]) {
+                    wrong[0]++;
+                }
+                if (layers.get(0).bottom() != 0 || layers.get(layers.size() - 1).top() != changed.height()) {
+                    badTop[0]++;
+                }
+            });
+            if (wrong[0] > 0 || badTop[0] > 0) {
+                helper.fail("Level bottom " + minY + ": " + wrong[0] + " columns at another height, " + badTop[0]
+                        + " not covering the level");
+                return;
+            }
+        }
+        helper.succeed();
     }
 
     /** Top of the highest run of solid, non-plant ground in a column. */
