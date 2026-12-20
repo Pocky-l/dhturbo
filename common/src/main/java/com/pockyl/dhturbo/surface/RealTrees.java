@@ -315,6 +315,7 @@ public final class RealTrees {
         SurfaceTile.run(tasks);
         Long2ObjectMap<BlockState> writes = new Long2ObjectOpenHashMap<>();
         for (VirtualLevel level : rows) {
+            failures.add(level.failures());
             for (Long2ObjectMap.Entry<BlockState> entry : level.writes().long2ObjectEntrySet()) {
                 BlockState previous = writes.get(entry.getLongKey());
                 // Where crowns of two rows overlap keep what is there over air (a later row's removals).

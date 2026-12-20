@@ -43,6 +43,7 @@ import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.level.entity.EntityTypeTest;
 import net.minecraft.world.level.gameevent.GameEvent;
 import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.level.levelgen.placement.PlacedFeature;
 import net.minecraft.world.level.lighting.LevelLightEngine;
 import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.level.material.FluidState;
@@ -63,6 +64,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 
@@ -131,6 +133,8 @@ final class VirtualLevel {
      * blocks are never read; one chunk serves every position.
      */
     private ProtoChunk chunk;
+    /** Placed features that threw here (counted for the stats line). */
+    private int failures;
     /** The level features and structure pieces are placed on. */
     final WorldGenLevel view = new View();
 
@@ -147,6 +151,11 @@ final class VirtualLevel {
 
     Long2ObjectMap<BlockState> writes() {
         return writes;
+    }
+
+    /** Placed features that failed here so far. */
+    int failures() {
+        return failures;
     }
 
     BlockState blockState(BlockPos pos) {
@@ -435,6 +444,12 @@ final class VirtualLevel {
             return chunk();
         }
 
+        @Override
+        public boolean hasChunk(int chunkX, int chunkZ) {
+            // Every chunk is there to read (features of mods check before they look around).
+            return true;
+        }
+
         // No entities.
 
         @Override
@@ -575,11 +590,6 @@ final class VirtualLevel {
         }
 
         @Override
-        public boolean hasChunk(int chunkX, int chunkZ) {
-            throw unsupported("hasChunk");
-        }
-
-        @Override
         public BiomeManager getBiomeManager() {
             throw unsupported("getBiomeManager");
         }
@@ -618,6 +628,37 @@ final class VirtualLevel {
         @Override
         public String toString() {
             return "VirtualLevel";
+        }
+
+        /**
+         * Runs one placed feature here, catching what it throws at the feature itself: the feature around it (a patch
+         * around its flower) carries on, and hooks of other mods that wrap every placement and log each failure
+         * (Structure Essentials) never see it. A feature that never works here is left out after a few tries.
+         */
+        boolean placeFeature(PlacedFeature feature, BooleanSupplier placement) {
+            FailingFeatures.Record record = FailingFeatures.get(feature);
+            if (record != null && record.leftOut()) {
+                return false;
+            }
+            try {
+                boolean placed = placement.getAsBoolean();
+                if (placed && record != null) {
+                    // Only a placement counts: a try its filters turned away proves nothing.
+                    record.worked();
+                }
+                return placed;
+            } catch (NoEntities e) {
+                // Its blocks are placed; only the entity it spawns is missing.
+                return true;
+            } catch (RuntimeException e) {
+                failures++;
+                FailingFeatures.failed(feature, registries, e);
+                return false;
+            }
+        }
+
+        int failures() {
+            return failures;
         }
     }
 }

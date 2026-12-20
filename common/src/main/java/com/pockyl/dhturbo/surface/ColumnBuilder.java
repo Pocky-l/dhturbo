@@ -73,6 +73,14 @@ public final class ColumnBuilder {
      * Top of the level relative to its bottom. The noise can end lower (the End's terrain stops at 128, its cities
      * reach 175); columns cover the whole level. */
     private final int levelTop;
+    /**
+     * Columns are built from the bottom of the noise, the sink reads them from the bottom of the level. The two differ
+     * when a mod or data pack changes only the dimension type or only the noise settings: then every column is moved
+     * by this many blocks (noise bottom minus level bottom) and cut to the level's height.
+     */
+    private final int levelShift;
+    /** Height of the level (its dimension type). */
+    private final int levelHeight;
     @Nullable
     private final RealTrees realTrees;
     @Nullable
@@ -120,6 +128,8 @@ public final class ColumnBuilder {
         this.profile = profiled(dimensionType) ? new ProfileTerrain(sampler) : null;
         this.skyLight = dimensionType.hasSkyLight() ? MAX_LIGHT : 0;
         this.levelTop = Math.max(sampler.maxY(), dimensionType.minY() + dimensionType.height()) - sampler.minY();
+        this.levelShift = sampler.minY() - dimensionType.minY();
+        this.levelHeight = dimensionType.height();
         this.fakeTrees = Config.FAKE_TREES.get() && profile == null;
         this.realTrees = fakeTrees && Config.REAL_TREES.get()
                 ? new RealTrees(generator, sampler, seed, registries, dimensionType, Config.GROUND_COVER.get())
@@ -231,6 +241,7 @@ public final class ColumnBuilder {
         if (!preview && real != null && spacing <= exactMaxSpacing && real.tile(minX, minZ, spacing, width, levelBiome, sink)) {
             return 0;
         }
+        sink = onLevel(sink);
         if (profile != null) {
             return buildProfiles(minX, minZ, spacing, width, preview, sink);
         }
@@ -422,6 +433,42 @@ public final class ColumnBuilder {
             }
         }
         return failures;
+    }
+
+    /** The sink itself when the noise and the level share their bottom and height, else one fed {@link #onLevel(List)}. */
+    private Sink onLevel(Sink sink) {
+        if (levelShift == 0 && levelTop == levelHeight) {
+            return sink;
+        }
+        return (i, j, biome, layers) -> sink.column(i, j, biome, onLevel(layers));
+    }
+
+    /**
+     * A column built from the noise's bottom, moved to the level's bottom and cut to its height: air where the level
+     * reaches below the noise (real chunks have nothing there), air up to the level's top.
+     */
+    List<Layer> onLevel(List<Layer> layers) {
+        List<Layer> moved = new ArrayList<>(layers.size() + 2);
+        if (levelShift > 0) {
+            moved.add(new Layer(Blocks.AIR.defaultBlockState(), 0, 0, levelShift));
+        }
+        for (Layer layer : layers) {
+            int bottom = Math.max(layer.bottom() + levelShift, 0);
+            int top = Math.min(layer.top() + levelShift, levelHeight);
+            if (bottom < top) {
+                moved.add(new Layer(layer.state(), layer.skyLight(), bottom, top));
+            }
+        }
+        int top = moved.isEmpty() ? 0 : moved.get(moved.size() - 1).top();
+        if (top < levelHeight) {
+            Layer last = moved.isEmpty() ? null : moved.get(moved.size() - 1);
+            if (last != null && last.state().isAir()) {
+                moved.set(moved.size() - 1, new Layer(last.state(), last.skyLight(), last.bottom(), levelHeight));
+            } else {
+                moved.add(new Layer(Blocks.AIR.defaultBlockState(), skyLight, top, levelHeight));
+            }
+        }
+        return moved;
     }
 
     /** Runs of one block state of a full column, bottom to top. */

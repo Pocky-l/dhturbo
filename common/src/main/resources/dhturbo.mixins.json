@@ -9,6 +9,7 @@
     "CappedProcessorMixin",
     "FullDataSourceProviderV2LevelMixin",
     "FullDataSourceV2Mixin",
+    "PlacedFeatureMixin",
     "ServerLodRequestStateMixin",
     "StructureTemplatePaletteMixin",
     "WorldGenerationQueueMixin"

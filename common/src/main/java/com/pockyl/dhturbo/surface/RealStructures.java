@@ -851,6 +851,7 @@ public final class RealStructures {
                 }
             }
         }
+        failures.add(level.failures());
     }
 
     private String name(Structure structure) {
