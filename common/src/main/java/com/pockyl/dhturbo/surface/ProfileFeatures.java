@@ -192,6 +192,7 @@ public final class ProfileFeatures {
         }
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
         for (VirtualLevel level : rows) {
+            failures.add(level.failures());
             for (Long2ObjectMap.Entry<BlockState> entry : level.writes().long2ObjectEntrySet()) {
                 pos.set(entry.getLongKey());
                 int i = Math.floorDiv(pos.getX() - minX, spacing);
