@@ -206,6 +206,45 @@ public final class ModGameTests {
                 .getHolderOrThrow(MultiNoiseBiomeSourceParameterLists.OVERWORLD)), settings);
     }
 
+    /**
+     * A data pack that changes only the dimension type's bottom (GH #15) must not move the distant ground: columns are
+     * handed over from the level's bottom, not the noise's.
+     */
+    @GameTest(template = "empty", timeoutTicks = 2400)
+    public static void columnsStandOnTheLevelsBottom(GameTestHelper helper) {
+        RegistryAccess registries = helper.getLevel().registryAccess();
+        DimensionType overworld = helper.getLevel().dimensionType();
+        ColumnBuilder normal = new ColumnBuilder(overworldGenerator(registries), registries, overworld, SEED,
+                UnaryOperator.identity(), null);
+        int[] expected = new int[64 * 64];
+        normal.build(0, 0, 16, 64, true, (i, j, biome, layers) -> expected[i + j * 64] = ground(layers) + overworld.minY());
+        // Deeper and shallower than the noise (-64), same top (320).
+        for (int minY : new int[]{-96, -32}) {
+            DimensionType changed = new DimensionType(overworld.fixedTime(), overworld.hasSkyLight(), overworld.hasCeiling(),
+                    overworld.ultraWarm(), overworld.natural(), overworld.coordinateScale(), overworld.bedWorks(),
+                    overworld.respawnAnchorWorks(), minY, 320 - minY, Math.min(overworld.logicalHeight(), 320 - minY), overworld.infiniburn(),
+                    overworld.effectsLocation(), overworld.ambientLight(), overworld.monsterSettings());
+            ColumnBuilder builder = new ColumnBuilder(overworldGenerator(registries), registries, changed, SEED,
+                    UnaryOperator.identity(), null);
+            int[] wrong = new int[1];
+            int[] badTop = new int[1];
+            builder.build(0, 0, 16, 64, true, (i, j, biome, layers) -> {
+                if (ground(layers) + minY != expected[i + j * 64]) {
+                    wrong[0]++;
+                }
+                if (layers.get(0).bottom() != 0 || layers.get(layers.size() - 1).top() != changed.height()) {
+                    badTop[0]++;
+                }
+            });
+            if (wrong[0] > 0 || badTop[0] > 0) {
+                helper.fail("Level bottom " + minY + ": " + wrong[0] + " columns at another height, " + badTop[0]
+                        + " not covering the level");
+                return;
+            }
+        }
+        helper.succeed();
+    }
+
     /** Top of the highest run of solid, non-plant ground in a column. */
     private static int ground(List<ColumnBuilder.Layer> layers) {
         int top = 0;
