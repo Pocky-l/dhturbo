@@ -26,14 +26,18 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 import com.pockyl.dhturbo.DhTurbo;
 import com.pockyl.dhturbo.client.EmptySectionQueue;
+import com.pockyl.dhturbo.client.NearGround;
 import com.pockyl.dhturbo.client.RenderSectionContent;
 import com.pockyl.dhturbo.dh.DhIntegration;
+import com.pockyl.dhturbo.dh.GateReport;
 import com.pockyl.dhturbo.dh.HorizonFill;
 
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -63,6 +67,13 @@ abstract class LodQuadTreeMixin {
     private static final byte UNSEEN_MAX_DETAIL = 3;
     /** How long the sections around a changed one wait for further changes before they are rebuilt. */
     private static final long NEIGHBOUR_DELAY_NANOS = 2_000_000_000L;
+    /** A move this far between two tree updates is a teleport: nobody flies 1024 blocks in a tick or two. */
+    private static final int JUMP_BLOCKS = 1024;
+    /** Farther than any flight between two updates: the chunks there are not loaded. */
+    @Unique
+    private static final int STEP_BLOCKS = 128;
+    @Unique
+    private static final long PAUSE_NANOS = 2_000_000_000L;
 
     @Shadow
     @Final
@@ -103,6 +114,23 @@ abstract class LodQuadTreeMixin {
     /** From the first tick of a fill until its last pass is through. */
     @Unique
     private boolean dhturbo$filling;
+    /** The same for the rest of the mod; null unless filling. */
+    @Unique
+    private HorizonFill.Fill dhturbo$fill;
+    /** When the tree was last updated, and whether DH closed it. Updates and closing run on different threads. */
+    @Unique
+    private long dhturbo$updated;
+    @Unique
+    private boolean dhturbo$closed;
+    /** Where the player was in the last tree update. */
+    @Unique
+    private DhBlockPos2D dhturbo$player;
+    /** This tree update is the first one after a teleport. */
+    @Unique
+    private boolean dhturbo$jumped;
+    /** Every section that has finer terrain on screen somewhere below it, as of the last tree update. */
+    @Unique
+    private final LongOpenHashSet dhturbo$aboveShown = new LongOpenHashSet();
     /** Set once the tree has decided whether to fill. */
     @Unique
     private boolean dhturbo$decided;
@@ -145,6 +173,29 @@ abstract class LodQuadTreeMixin {
         }
         try {
             dhturbo$drawn = DhIntegration.draws(level);
+            DhBlockPos2D last = dhturbo$player;
+            long moved = last == null ? 0
+                    : Math.max(Math.abs((long) last.x - playerPos.x), Math.abs((long) last.z - playerPos.z));
+            dhturbo$jumped = moved >= JUMP_BLOCKS;
+            // DH stops updating the tree of a dimension the player left, and goes on with it when they return soon.
+            long now = System.nanoTime();
+            boolean arrived = last == null || moved >= STEP_BLOCKS || now - dhturbo$updated > PAUSE_NANOS;
+            dhturbo$updated = now;
+            // A copy: DH may move its own.
+            dhturbo$player = new DhBlockPos2D(playerPos.x, playerPos.z);
+            if (arrived) {
+                HorizonFill.arrived();
+                if (dhturbo$drawn) {
+                    NearGround.arrived();
+                }
+            }
+            if (dhturbo$jumped) {
+                dhturbo$startOver();
+            }
+            dhturbo$findShown();
+            if (DhTurbo.DEBUG && dhturbo$drawn) {
+                GateReport.update(this);
+            }
         } catch (Throwable e) {
             dhturbo$drawn = false;
             dhturbo$fail(e);
@@ -208,9 +259,7 @@ abstract class LodQuadTreeMixin {
                 dhturbo$shift = HorizonFill.firstShift(dhturbo$top);
                 dhturbo$filling = dhturbo$top > 0;
                 dhturbo$passStart = System.nanoTime();
-                if (dhturbo$filling) {
-                    HorizonFill.started();
-                }
+                dhturbo$setFilling(dhturbo$filling);
                 if (DhTurbo.DEBUG) {
                     DhTurbo.LOGGER.info("[horizon] {} starts at detail {}", level.getLevelWrapper().getDimensionName(), dhturbo$top);
                 }
@@ -225,16 +274,16 @@ abstract class LodQuadTreeMixin {
                     if (dhturbo$shift == 0) {
                         // Sections that got a preview ask again when DH wants them for good.
                         requeueAllRetrievalTasksRef.set(true);
-                        HorizonFill.previewsOver();
+                        dhturbo$covered();
                     }
                 } else {
-                    dhturbo$filling = false;
-                    HorizonFill.finished();
+                    dhturbo$setFilling(false);
                     dhturbo$rebuildLevelEdges(playerPos);
                 }
             }
             dhturbo$wanted = 0;
             dhturbo$ready = 0;
+            dhturbo$stillFilling();
             LocalPlayer player = Minecraft.getInstance().player;
             if (dhturbo$filling && player != null) {
                 HorizonFill.look(player.getYRot(), blockRenderDistanceDiameter);
@@ -246,6 +295,14 @@ abstract class LodQuadTreeMixin {
         } catch (Throwable e) {
             dhturbo$fail(e);
         }
+    }
+
+    /** After a teleport the view is decided on again: ground nobody has seen fills from coarse to fine there too. */
+    @Unique
+    private void dhturbo$startOver() {
+        dhturbo$setFilling(false);
+        dhturbo$shift = -1;
+        dhturbo$decided = false;
     }
 
     /** Sections next to another detail level were built without a neighbour to compare with during the fill. */
@@ -271,9 +328,40 @@ abstract class LodQuadTreeMixin {
     /** Leaving the world or dimension in the middle of a fill ends it. */
     @Inject(method = "close", at = @At("HEAD"))
     private void dhturbo$endFill(CallbackInfo callback) {
-        if (dhturbo$filling) {
-            dhturbo$filling = false;
-            HorizonFill.finished();
+        synchronized (dhturbo$aboveShown) {
+            dhturbo$closed = true;
+            dhturbo$setFilling(false);
+        }
+    }
+
+    @Unique
+    private void dhturbo$setFilling(boolean filling) {
+        synchronized (dhturbo$aboveShown) {
+            dhturbo$filling = filling && !dhturbo$closed;
+            if (dhturbo$filling && dhturbo$fill == null) {
+                dhturbo$fill = HorizonFill.start();
+            } else if (!dhturbo$filling && dhturbo$fill != null) {
+                dhturbo$fill.end();
+                dhturbo$fill = null;
+            }
+        }
+    }
+
+    @Unique
+    private void dhturbo$covered() {
+        synchronized (dhturbo$aboveShown) {
+            if (dhturbo$fill != null) {
+                dhturbo$fill.covered();
+            }
+        }
+    }
+
+    @Unique
+    private void dhturbo$stillFilling() {
+        synchronized (dhturbo$aboveShown) {
+            if (dhturbo$fill != null) {
+                dhturbo$fill.update();
+            }
         }
     }
 
@@ -326,7 +414,13 @@ abstract class LodQuadTreeMixin {
         return dhturbo$filling ? new DhBlockPos2D(playerPos.x + HorizonFill.aheadX(), playerPos.z + HorizonFill.aheadZ()) : playerPos;
     }
 
-    /** A section between the top of the tree and the wanted level only counts as covering its area when it has terrain. */
+    /**
+     * Whether a section between the top of the tree and the wanted level may stand in for its area while finer sections are
+     * missing. DH takes any section that is built, and fills parents from their children: on new ground a section of 16 or
+     * 64-block columns that had got a few real chunks replaced all the fine sections around the player, which vanished for
+     * seconds behind huge blocks. So it must have all its terrain, hide nothing finer that is on screen, and not be much
+     * coarser than wanted. Otherwise the finer sections that are ready show, and the rest is empty until it is ready.
+     */
     @Redirect(method = "onDetailLevelTooLow", at = @At(value = "INVOKE",
             target = "Lcom/seibel/distanthorizons/core/render/QuadTree/LodRenderSection;canRender()Z"))
     private boolean dhturbo$canCover(LodRenderSection section) {
@@ -335,10 +429,54 @@ abstract class LodQuadTreeMixin {
         }
         try {
             RenderSectionContent content = (RenderSectionContent) section;
-            return content.dhturbo$quads() != 0 || content.dhturbo$generatedEmpty();
+            if (content.dhturbo$quads() == 0) {
+                return content.dhturbo$generatedEmpty();
+            }
+            if (section.getRenderingEnabled() && !dhturbo$jumped) {
+                // On screen already: it stays until the finer ones are ready, or flying towards it would open holes.
+                return true;
+            }
+            return content.dhturbo$complete() && !dhturbo$aboveShown.contains(section.pos) && !dhturbo$tooCoarse(section.pos);
         } catch (Throwable e) {
             dhturbo$fail(e);
             return section.canRender();
+        }
+    }
+
+    /** Judged at its point nearest to the player (its centre can be far away) by DH's own wish, without the fill's shift. */
+    @Unique
+    private boolean dhturbo$tooCoarse(long pos) {
+        DhBlockPos2D player = dhturbo$player;
+        if (player == null) {
+            return false;
+        }
+        int width = DhSectionPos.getBlockWidth(pos) - 1;
+        int minX = DhSectionPos.getMinCornerBlockX(pos);
+        int minZ = DhSectionPos.getMinCornerBlockZ(pos);
+        int wished = ((LodQuadTree) (Object) this).calcExpectedDetailLevel(player,
+                Math.clamp(player.x, minX, minX + width), Math.clamp(player.z, minZ, minZ + width));
+        return DhSectionPos.getDetailLevel(pos) - DhSectionPos.SECTION_MINIMUM_DETAIL_LEVEL > HorizonFill.coarsest(wished);
+    }
+
+    /** Runs before DH clears the lists of its last tree update. */
+    @Unique
+    private void dhturbo$findShown() {
+        dhturbo$aboveShown.clear();
+        if (!dhturbo$drawn) {
+            return;
+        }
+        int root = ((QuadTree<?>) (Object) this).treeRootDetailLevel;
+        for (Collection<QuadNode<LodRenderSection>> nodes : List.of(tickNodeHolder.getEnabledNodes(),
+                tickNodeHolder.getEnableDeleteChildrenNodes())) {
+            for (QuadNode<LodRenderSection> node : nodes) {
+                if (node == null || node.value == null || ((RenderSectionContent) node.value).dhturbo$quads() <= 0) {
+                    continue;
+                }
+                long pos = DhSectionPos.getParentPos(node.sectionPos);
+                while (DhSectionPos.getDetailLevel(pos) <= root && dhturbo$aboveShown.add(pos)) {
+                    pos = DhSectionPos.getParentPos(pos);
+                }
+            }
         }
     }
 

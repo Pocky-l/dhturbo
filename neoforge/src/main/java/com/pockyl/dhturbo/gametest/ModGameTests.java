@@ -4,6 +4,7 @@ import it.unimi.dsi.fastutil.ints.Int2ObjectRBTreeMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectSortedMap;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
+import net.minecraft.core.Registry;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -12,6 +13,14 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.BiomeTags;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.TagKey;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.biome.BiomeManager;
+import net.minecraft.world.level.biome.Climate;
+import net.minecraft.world.level.biome.MultiNoiseBiomeSourceParameterList;
+import net.minecraft.world.level.levelgen.structure.structures.JigsawStructure;
+import net.minecraft.world.level.levelgen.structure.Structure;
+import net.minecraft.world.level.levelgen.structure.StructureStart;
+import net.minecraft.world.level.levelgen.structure.pieces.StructurePieceSerializationContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LevelHeightAccessor;
 import net.minecraft.world.level.biome.Biome;
@@ -35,6 +44,7 @@ import net.minecraft.world.level.levelgen.RandomState;
 import net.minecraft.util.KeyDispatchDataCodec;
 import net.minecraft.world.level.levelgen.DensityFunction;
 import net.minecraft.world.level.levelgen.NoiseRouter;
+import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.levelgen.flat.FlatLevelGeneratorSettings;
 import net.minecraft.util.RandomSource;
@@ -46,12 +56,19 @@ import net.minecraft.world.level.levelgen.feature.FeaturePlaceContext;
 import net.minecraft.world.level.levelgen.feature.configurations.NoneFeatureConfiguration;
 import net.minecraft.world.level.levelgen.placement.CountPlacement;
 import net.minecraft.world.level.levelgen.placement.PlacedFeature;
+import net.minecraft.world.level.levelgen.placement.PlacementContext;
+import net.minecraft.world.level.levelgen.placement.PlacementModifier;
 
 import com.pockyl.dhturbo.Config;
 import com.pockyl.dhturbo.DhTurbo;
+import com.pockyl.dhturbo.OldConfig;
 import com.pockyl.dhturbo.bench.SurfaceBenchmark;
 import com.pockyl.dhturbo.dh.ExactGate;
+import com.pockyl.dhturbo.dh.HeapPressure;
 import com.pockyl.dhturbo.dh.HorizonFill;
+import com.pockyl.dhturbo.dh.WorkerPool;
+import com.pockyl.dhturbo.dh.LoadGovernor;
+import com.pockyl.dhturbo.dh.TileGate;
 import com.pockyl.dhturbo.dh.TurboActivity;
 import com.pockyl.dhturbo.network.WorldgenSharing;
 import com.pockyl.dhturbo.surface.BiomeLook;
@@ -71,23 +88,35 @@ import com.pockyl.dhturbo.surface.SurfaceDetail;
 import com.pockyl.dhturbo.surface.SurfaceSampler;
 import com.pockyl.dhturbo.surface.SurfaceTile;
 import com.pockyl.dhturbo.surface.TerrainCheck;
+import com.pockyl.dhturbo.surface.VanillaSurface;
 import com.pockyl.dhturbo.surface.VirtualLevels;
+import com.pockyl.dhturbo.surface.noise.BiomeIndex;
+import com.pockyl.dhturbo.surface.noise.DensityCompiler;
+import com.pockyl.dhturbo.surface.noise.Node;
 import com.pockyl.dhturbo.world.LevelGenInfo;
 import com.pockyl.dhturbo.world.TerrainSupport;
 import com.pockyl.dhturbo.world.WorldgenLoader;
 
+import io.netty.buffer.Unpooled;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.BitSet;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Optional;
 import java.util.Random;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ForkJoinPool;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.LockSupport;
+import java.util.function.IntToDoubleFunction;
 import java.util.function.UnaryOperator;
+import java.util.stream.Stream;
 
 /**
  * In-game tests, run headless by {@code gradlew runGameTestServer}.
@@ -344,6 +373,104 @@ public final class ModGameTests {
         helper.assertTrue(ExactGate.reaches(-1, -1, -1, -1, 8, 1), "negative coordinates");
         helper.assertTrue(ExactGate.reaches(4, 4, 2, 0, 8, 12), "12 chunks reach a batch 12 chunks along the axis");
         helper.assertFalse(ExactGate.reaches(4, 4, 2, 2, 8, 12), "but not the corner of that square");
+        helper.succeed();
+    }
+
+    /** With fewer workers allowed anyway, cutting down starts from those: from 8 to 4 would change nothing at a cap of 4. */
+    @GameTest(template = "empty")
+    public static void governorCutsBelowTheCap(GameTestHelper helper) {
+        LoadGovernor governor = new LoadGovernor(8);
+        LoadGovernor.Signal frame = governor.signal(22);
+        governor.cap(4);
+        int updates = 0;
+        while (governor.limit() == 8 && updates++ < 20) {
+            frame.measured(40);
+            governor.update();
+        }
+        helper.assertTrue(governor.limit() == 2, "from the 4 allowed to 2, not to " + governor.limit());
+        helper.succeed();
+    }
+
+    /** Tiles that still wait when the workers are closed are made by the last of those, not lost, even after a broken one. */
+    @GameTest(template = "empty")
+    public static void waitingTilesAreMadeAfterClosing(GameTestHelper helper) {
+        ForkJoinPool pool = new ForkJoinPool(2);
+        TileGate gate = new TileGate(pool, () -> 1);
+        CountDownLatch closed = new CountDownLatch(1);
+        AtomicInteger made = new AtomicInteger();
+        for (int i = 0; i < 6; i++) {
+            int tile = i;
+            gate.execute(() -> {
+                try {
+                    closed.await();
+                } catch (InterruptedException e) {
+                    throw new IllegalStateException(e);
+                }
+                made.incrementAndGet();
+                if (tile == 2) {
+                    throw new IllegalStateException("a broken tile");
+                }
+            });
+        }
+        try {
+            // The other worker has put the rest aside by the time it is idle.
+            while (pool.getQueuedSubmissionCount() > 0 || pool.getActiveThreadCount() > 1) {
+                Thread.sleep(5);
+            }
+            pool.shutdown();
+            closed.countDown();
+            helper.assertTrue(pool.awaitTermination(5, TimeUnit.SECONDS), "The workers never ended");
+        } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+        }
+        helper.assertTrue(made.get() == 6 && gate.running() == 0, made.get() + " of 6 tiles, still running " + gate.running());
+        helper.succeed();
+    }
+
+    /** Threads of a closed world end, or they keep its generator in memory; the next world gets new ones. */
+    @GameTest(template = "empty")
+    public static void closedWorldsThreadsEnd(GameTestHelper helper) {
+        Thread old = WorkerPool.get().submit(Thread::currentThread).join();
+        WorkerPool.retire();
+        Thread fresh = WorkerPool.get().submit(Thread::currentThread).join();
+        helper.assertTrue(fresh != old, "a new thread for the next world");
+        helper.succeedWhen(() -> helper.assertFalse(old.isAlive(), "the old thread is still there"));
+    }
+
+    /** A fill counts while its tree is in use, and every fill ends once. */
+    @GameTest(template = "empty")
+    public static void fillsEndOnTheirOwn(GameTestHelper helper) {
+        HorizonFill.Fill first = HorizonFill.start();
+        HorizonFill.Fill second = HorizonFill.start();
+        first.covered();
+        helper.assertTrue(HorizonFill.filling() && !HorizonFill.sharpening(), "one of them has no view yet");
+        second.end();
+        helper.assertTrue(HorizonFill.filling() && HorizonFill.sharpening(), "the other one only gets finer");
+        first.end();
+        first.end();
+        helper.assertFalse(HorizonFill.filling() || HorizonFill.sharpening(), "all done");
+        helper.succeed();
+    }
+
+    /** Uploads get a fifth of the time that passed, whatever the frame rate, and never more than Distant Horizons wanted. */
+    @GameTest(template = "empty")
+    public static void uploadsLeaveTimeForTheFrame(GameTestHelper helper) {
+        long milli = 1_000_000L;
+        helper.assertTrue(HorizonFill.uploadShare(8 * milli, 10 * milli) == 2 * milli, "a fifth of the time");
+        helper.assertTrue(HorizonFill.uploadShare(8 * milli, 100 * milli) == 4 * milli, "a long frame is not made longer");
+        helper.assertTrue(HorizonFill.uploadShare(8 * milli, 0) == milli / 2, "always some progress");
+        helper.assertTrue(HorizonFill.uploadShare(milli, 100 * milli) == milli, "never more than wanted");
+        helper.assertTrue(HorizonFill.uploadShare(500 * milli, milli) == 500 * milli, "nobody watches: all at once");
+        helper.succeed();
+    }
+
+    /** Chunks the game loads anyway are left to it, those at the rim of the view are not: they lack their features. */
+    @GameTest(template = "empty")
+    public static void exactPassLeavesTheViewToTheGame(GameTestHelper helper) {
+        helper.assertTrue(ExactGate.inView(-3, 5, -3, 5, 6), "the player's own chunk");
+        helper.assertTrue(ExactGate.inView(0, 0, 5, 0, 6), "inside the view");
+        helper.assertFalse(ExactGate.inView(0, 0, 6, 0, 6), "the rim");
+        helper.assertFalse(ExactGate.inView(0, 0, 5, 5, 6), "the corner of the square");
         helper.succeed();
     }
 
@@ -1089,7 +1216,7 @@ public final class ModGameTests {
         LevelGenInfo info = LevelGenInfo.describe(Level.OVERWORLD, settings, biomes, server).orElseThrow();
         RegistryAccess loaded = WorldgenLoader.get();
         LevelGenInfo.Resolved resolved = info.resolve(loaded);
-        if (resolved == null) {
+        if (resolved == null || !resolved.same()) {
             helper.fail("The worldgen loaded from data packs does not match the server's: " + info);
             return;
         }
@@ -1131,6 +1258,36 @@ public final class ModGameTests {
     }
 
     /** Terrain and biomes share column caches: not a single biome may come out different from the game's sampler. */
+    /** A mod on the server changed the surface rules: other settings, same land. Clients decide by the land. */
+    @GameTest(template = "empty")
+    public static void clientsJudgeTheTerrainNotItsSettings(GameTestHelper helper) {
+        RegistryAccess registries = helper.getLevel().registryAccess();
+        Registry<NoiseGeneratorSettings> all = registries.lookupOrThrow(Registries.NOISE_SETTINGS);
+        NoiseGeneratorSettings overworld = all.getValueOrThrow(NoiseGeneratorSettings.OVERWORLD);
+        MultiNoiseBiomeSource biomes = MultiNoiseBiomeSource.createFromPreset(registries
+                .lookupOrThrow(Registries.MULTI_NOISE_BIOME_SOURCE_PARAMETER_LIST)
+                .getOrThrow(MultiNoiseBiomeSourceParameterLists.OVERWORLD));
+        NoiseBasedChunkGenerator real = new NoiseBasedChunkGenerator(biomes, all.getOrThrow(NoiseGeneratorSettings.OVERWORLD));
+        TerrainCheck.Reference sampled = TerrainCheck.reference(-64, 320, false, real,
+                RandomState.create(overworld, registries.lookupOrThrow(Registries.NOISE), SEED), LevelHeightAccessor.create(-64, 384), SEED);
+        FriendlyByteBuf buffer = new FriendlyByteBuf(Unpooled.buffer());
+        TerrainCheck.Reference.STREAM_CODEC.encode(buffer, sampled);
+        TerrainCheck.Reference received = TerrainCheck.Reference.STREAM_CODEC.decode(buffer);
+        helper.assertTrue(received.equals(sampled) && !buffer.isReadable(), "samples survive the network");
+
+        LevelGenInfo info = LevelGenInfo.describe(Level.OVERWORLD, all.getOrThrow(NoiseGeneratorSettings.OVERWORLD), biomes,
+                registries).orElseThrow();
+        LevelGenInfo.Resolved resolved = new LevelGenInfo(info.dimension(), info.settings(), info.biomeSource(),
+                info.fingerprint() + 1).resolve(WorldgenLoader.get());
+        helper.assertTrue(resolved != null && !resolved.same(), "other settings are noticed");
+        SurfaceSampler ours = new SurfaceSampler(WorldgenLoader.get(), resolved.settings().value(), resolved.biomeSource(), SEED);
+        TerrainCheck.Result same = TerrainCheck.compare(ours, null, received, SEED);
+        helper.assertTrue(same.passed(), "the same land is accepted: " + same);
+        SurfaceSampler amplified = new SurfaceSampler(registries, all.getValueOrThrow(NoiseGeneratorSettings.AMPLIFIED), biomes, SEED);
+        helper.assertFalse(TerrainCheck.compare(amplified, null, received, SEED).passed(), "other land is refused");
+        helper.succeed();
+    }
+
     @GameTest(template = "empty", timeoutTicks = 2400)
     public static void sharedColumnCachesKeepTheBiomes(GameTestHelper helper) {
         RegistryAccess registries = helper.getLevel().registryAccess();
@@ -1239,5 +1396,333 @@ public final class ModGameTests {
                 MultiNoiseBiomeSource.createFromPreset(registries.lookupOrThrow(Registries.MULTI_NOISE_BIOME_SOURCE_PARAMETER_LIST)
                         .getOrThrow(MultiNoiseBiomeSourceParameterLists.OVERWORLD)),
                 SEED);
+    }
+
+    /**
+     * Villages, outposts, bastions and every other jigsaw structure get the same pieces from our assembler as from the
+     * game's own code: the saved form (elements, boxes, rotations, junctions, in order) is compared.
+     */
+    @GameTest(template = "empty", timeoutTicks = 6000)
+    public static void jigsawsLaidOutLikeVanilla(GameTestHelper helper) throws Exception {
+        RealStructures structures = overworldStructures(helper);
+        StructurePieceSerializationContext context = StructurePieceSerializationContext.fromLevel(helper.getLevel());
+        // DHTURBO_JIGSAWS=<starts of each structure> for a thorough check.
+        int tries = Integer.parseInt(System.getenv().getOrDefault("DHTURBO_JIGSAWS", "4"));
+        for (Holder<Structure> structure : helper.getLevel().registryAccess().lookupOrThrow(Registries.STRUCTURE).listElements()
+                .filter(entry -> entry.value() instanceof JigsawStructure).toList()) {
+            long[] nanos = new long[2];
+            int pieces = 0;
+            for (int i = 0; i < tries; i++) {
+                ChunkPos chunk = new ChunkPos(37 * i - 700, 911 - 53 * i);
+                long begin = System.nanoTime();
+                StructureStart vanilla = structures.startAnywhere(structure, chunk, false);
+                long middle = System.nanoTime();
+                StructureStart ours = structures.startAnywhere(structure, chunk, true);
+                nanos[0] += middle - begin;
+                nanos[1] += System.nanoTime() - middle;
+                pieces += vanilla.getPieces().size();
+                if (!vanilla.createTag(context, chunk).equals(ours.createTag(context, chunk))) {
+                    helper.fail(structure.getRegisteredName() + " at " + chunk + " is laid out differently: "
+                            + ours.getPieces().size() + " pieces, vanilla " + vanilla.getPieces().size());
+                    return;
+                }
+            }
+            DhTurbo.LOGGER.info("{}: {} starts, {} pieces, vanilla {} ms, ours {} ms", structure.getRegisteredName(), tries,
+                    pieces, nanos[0] / 1_000_000, nanos[1] / 1_000_000);
+        }
+        helper.succeed();
+    }
+
+    /**
+     * A structure looks the same whatever was built before it: pieces that settle on the ground when first placed
+     * (shipwrecks, ruins, igloos) once kept the exact build's height in the coarse one.
+     */
+    @GameTest(template = "empty", timeoutTicks = 6000)
+    public static void structuresDoNotDependOnEarlierBuilds(GameTestHelper helper) {
+        List<RealStructures.Built> alone = overworldStructures(helper).around(-1500, -1500, 1500, 1500, false);
+        RealStructures structures = overworldStructures(helper);
+        structures.around(-1500, -1500, 1500, 1500, true);
+        List<RealStructures.Built> after = structures.around(-1500, -1500, 1500, 1500, false);
+        for (RealStructures.Built built : alone) {
+            RealStructures.Built second = same(after, built);
+            for (int x = built.minX(); second != null && x < built.minX() + built.sizeX(); x++) {
+                for (int z = built.minZ(); z < built.minZ() + built.sizeZ(); z++) {
+                    RealStructures.Column expected = built.columnAt(x, z);
+                    RealStructures.Column column = second.columnAt(x, z);
+                    if (expected == null ? column != null : column == null || expected.top() != column.top()
+                            || !Arrays.equals(expected.states(), column.states())) {
+                        helper.fail(built.name() + " at " + x + " " + z + " depends on an earlier build");
+                        return;
+                    }
+                }
+            }
+            if (second == null) {
+                helper.fail(built.name() + " is missing after an earlier build");
+                return;
+            }
+        }
+        helper.succeed();
+    }
+
+    /**
+     * Features on the virtual level run without vanilla's streams of positions. Each feature of the game must put the same
+     * blocks there and leave the random where vanilla's own streams leave it, or every later tree of a chunk moves.
+     */
+    @GameTest(template = "empty", timeoutTicks = 2400)
+    public static void placementsFollowVanilla(GameTestHelper helper) {
+        ServerLevel server = helper.getLevel();
+        RegistryAccess registries = server.registryAccess();
+        ChunkGenerator generator = new NoiseBasedChunkGenerator(
+                MultiNoiseBiomeSource.createFromPreset(registries.lookupOrThrow(Registries.MULTI_NOISE_BIOME_SOURCE_PARAMETER_LIST)
+                        .getOrThrow(MultiNoiseBiomeSourceParameterLists.OVERWORLD)),
+                registries.lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(NoiseGeneratorSettings.OVERWORLD));
+        List<Holder.Reference<Biome>> biomes = registries.lookupOrThrow(Registries.BIOME).listElements().toList();
+        int placedSomething = 0;
+        for (Holder.Reference<PlacedFeature> holder : registries.lookupOrThrow(Registries.PLACED_FEATURE).listElements().toList()) {
+            PlacedFeature feature = holder.value();
+            Holder<Biome> biome = biomes.stream()
+                    .filter(each -> generator.getBiomeGenerationSettings(each).hasFeature(feature)).findFirst().orElse(biomes.getFirst());
+            for (int seed = 0; seed < 4; seed++) {
+                BlockPos origin = new BlockPos(0, server.getMinY(), 0);
+                WorldGenLevel ours = flatLevel(server, biome);
+                RandomSource ourRandom = RandomSource.create(seed);
+                feature.placeWithBiomeCheck(ours, generator, ourRandom, origin);
+                if (VirtualLevels.failures(ours) > 0) {
+                    break;
+                }
+                WorldGenLevel vanilla = flatLevel(server, biome);
+                RandomSource vanillaRandom = RandomSource.create(seed);
+                placeWithStreams(feature, new PlacementContext(vanilla, generator, Optional.of(feature)), vanillaRandom, origin);
+                boolean placed = false;
+                for (BlockPos pos : BlockPos.betweenClosed(-24, 40, -24, 40, 110, 40)) {
+                    BlockState state = ours.getBlockState(pos);
+                    placed |= pos.getY() >= 70 && !state.isAir();
+                    if (state != vanilla.getBlockState(pos)) {
+                        helper.fail(holder.key().identifier() + " puts " + state + " at " + pos + ", vanilla " + vanilla.getBlockState(pos));
+                        return;
+                    }
+                }
+                if (ourRandom.nextLong() != vanillaRandom.nextLong()) {
+                    helper.fail(holder.key().identifier() + " uses the random differently than vanilla");
+                    return;
+                }
+                placedSomething += placed ? 1 : 0;
+            }
+        }
+        helper.assertTrue(placedSomething > 100, "Only " + placedSomething + " placements put something on the ground");
+        helper.succeed();
+    }
+
+    private static WorldGenLevel flatLevel(ServerLevel server, Holder<Biome> biome) {
+        return VirtualLevels.flat(70, biome, SEED, server.getMinY(), server.getHeight(), server.registryAccess(),
+                server.dimensionType());
+    }
+
+    /** {@code PlacedFeature.placeWithContext} as vanilla writes it. */
+    private static void placeWithStreams(PlacedFeature feature, PlacementContext context, RandomSource random, BlockPos origin) {
+        Stream<BlockPos> positions = Stream.of(origin);
+        for (PlacementModifier modifier : feature.placement()) {
+            positions = positions.flatMap(pos -> modifier.getPositions(context, random, pos));
+        }
+        positions.forEach(pos -> feature.feature().value().place(context.getLevel(), context.generator(), random, pos));
+    }
+
+    // --- The generator's share of the PC ---
+
+    /** Runs a governor on a PC whose frames take this long with so many workers; returns the average limit of the end. */
+    private static double governed(LoadGovernor governor, IntToDoubleFunction frameMillis, int periods) {
+        LoadGovernor.Signal frame = governor.signal(22);
+        double sum = 0;
+        for (int i = 0; i < periods; i++) {
+            frame.measured(frameMillis.applyAsDouble(governor.limit()));
+            governor.update();
+            sum += i >= periods / 2 ? governor.limit() : 0;
+        }
+        return sum / (periods - periods / 2);
+    }
+
+    @GameTest(template = "empty")
+    public static void generatorSharesThePc(GameTestHelper helper) {
+        double fast = governed(new LoadGovernor(8), workers -> 7 + workers, 200);
+        helper.assertTrue(fast == 8, "Good frames, but only " + fast + " of 8 workers");
+        // 20 ms alone, 60 ms with all workers: a quarter more than alone is what the generator may cost.
+        double weak = governed(new LoadGovernor(8), workers -> 20 + 5 * workers, 200);
+        helper.assertTrue(weak < 4.5, "Frames suffer from the workers, but " + weak + " of 8 run");
+        double small = governed(new LoadGovernor(2), workers -> workers == 1 ? 25 : 50, 200);
+        helper.assertTrue(small >= 1 && small < 1.3, "Of 2 workers the second doubles the frame time, but " + small + " run");
+        double slowCard = governed(new LoadGovernor(8), workers -> 50, 200);
+        helper.assertTrue(slowCard > 6.5, "Frames are slow without the workers too, but only " + slowCard + " of 8 run");
+        double hitches = governed(new LoadGovernor(8), new IntToDoubleFunction() {
+            private int period;
+
+            @Override
+            public double applyAsDouble(int workers) {
+                return ++period % 5 == 0 ? 120 : 10;
+            }
+        }, 200);
+        helper.assertTrue(hitches == 8, "Single hitches held the workers back to " + hitches);
+        LoadGovernor governor = new LoadGovernor(8);
+        governed(governor, workers -> 20 + 10 * workers, 20);
+        governor.release();
+        helper.assertTrue(governor.limit() == 8, "Nobody is watching, but " + governor.limit() + " of 8 run");
+        helper.succeed();
+    }
+
+    @GameTest(template = "empty")
+    public static void shortMemoryIsNoticed(GameTestHelper helper) {
+        HeapPressure heap = new HeapPressure();
+        long second = 1_000_000_000L;
+        helper.assertTrue(heap.update(0.5, 0.02, second) == HeapPressure.Level.NONE, "Half a heap is plenty");
+        helper.assertTrue(heap.update(0.95, 0.02, 2 * second) == HeapPressure.Level.CRITICAL, "The heap is full");
+        helper.assertTrue(heap.update(0.7, 0, 3 * second) == HeapPressure.Level.CRITICAL, "One good collection ended it");
+        helper.assertTrue(heap.update(0.7, 0, 9 * second) == HeapPressure.Level.NONE, "It never ended");
+        helper.assertTrue(heap.update(0.5, 0.2, 10 * second) == HeapPressure.Level.TIGHT, "Collecting takes long");
+        helper.succeed();
+    }
+
+    @GameTest(template = "empty", timeoutTicks = 400)
+    public static void tileGateRunsEverything(GameTestHelper helper) {
+        ForkJoinPool pool = new ForkJoinPool(4);
+        AtomicInteger limit = new AtomicInteger(4);
+        AtomicInteger running = new AtomicInteger();
+        AtomicInteger over = new AtomicInteger();
+        CountDownLatch done = new CountDownLatch(300);
+        TileGate gate = new TileGate(pool, limit::get);
+        for (int i = 0; i < 300; i++) {
+            int tile = i;
+            gate.execute(() -> {
+                if (tile == 50) {
+                    limit.set(1);
+                } else if (tile == 200) {
+                    limit.set(3);
+                }
+                over.accumulateAndGet(running.incrementAndGet(), Math::max);
+                LockSupport.parkNanos(200_000);
+                running.decrementAndGet();
+                done.countDown();
+                if (tile % 40 == 0) {
+                    throw new IllegalStateException("a broken tile");
+                }
+            });
+        }
+        try {
+            helper.assertTrue(done.await(10, TimeUnit.SECONDS), done.getCount() + " tiles never ran");
+        } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+        } finally {
+            pool.shutdown();
+        }
+        helper.assertTrue(over.get() <= 4, over.get() + " tiles at once");
+        helper.succeed();
+    }
+
+    @GameTest(template = "empty")
+    public static void oldSwitchKeepsItsMeaning(GameTestHelper helper) {
+        helper.assertTrue(OldConfig.generator(List.of("#Generate distant terrain", "enabled = false", "threads = 0"))
+                == Config.Generator.DISTANT_HORIZONS, "Switched off before, on after the update");
+        helper.assertTrue(OldConfig.generator(List.of("enabled = true")) == Config.Generator.TURBO, "Switched on before");
+        helper.assertTrue(OldConfig.generator(List.of("generator = \"NONE\"")) == Config.Generator.TURBO, "No old switch");
+        helper.succeed();
+    }
+
+    /** The compiled terrain noise must be vanilla's bit for bit, its bounds must hold, in every kind of world. */
+    @GameTest(template = "empty", timeoutTicks = 2400)
+    public static void compiledNoiseMatchesVanilla(GameTestHelper helper) {
+        RegistryAccess registries = helper.getLevel().registryAccess();
+        for (ResourceKey<NoiseGeneratorSettings> key : List.of(NoiseGeneratorSettings.OVERWORLD,
+                NoiseGeneratorSettings.AMPLIFIED, NoiseGeneratorSettings.LARGE_BIOMES, NoiseGeneratorSettings.NETHER,
+                NoiseGeneratorSettings.END, NoiseGeneratorSettings.CAVES, NoiseGeneratorSettings.FLOATING_ISLANDS)) {
+            NoiseGeneratorSettings settings = registries.lookupOrThrow(Registries.NOISE_SETTINGS).getValueOrThrow(key);
+            NoiseRouter router = RandomState.create(settings, registries.lookupOrThrow(Registries.NOISE), SEED).router();
+            DensityCompiler.Session session = new DensityCompiler().session();
+            RandomSource random = RandomSource.create(5);
+            for (DensityFunction function : List.of(router.finalDensity(), router.preliminarySurfaceLevel(),
+                    router.temperature(), router.vegetation(), router.continents(), router.erosion(), router.depth(),
+                    router.ridges())) {
+                Node vanilla = session.uncompiled(SurfaceSampler.columnCached(function));
+                Node compiled = session.compile(function);
+                for (int column = 0; column < 400; column++) {
+                    int reach = column % 4 == 0 ? 29_000_000 : 20_000;
+                    int x = random.nextInt(2 * reach) - reach;
+                    int z = random.nextInt(2 * reach) - reach;
+                    for (int level = 0; level < 8; level++) {
+                        int y = settings.noiseSettings().minY() + random.nextInt(settings.noiseSettings().height());
+                        if (!compiled.agrees(vanilla, x, y, z)
+                                || compiled.positive(x, y + 8, z) != vanilla.at(x, y + 8, z) > 0) {
+                            helper.fail(key.identifier() + ": a compiled density differs at " + x + " " + y + " " + z);
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+        helper.succeed();
+    }
+
+    /** The flat biome index must answer like vanilla's search, also exactly between biomes, where the last answer decides. */
+    @GameTest(template = "empty", timeoutTicks = 2400)
+    public static void biomeIndexMatchesVanilla(GameTestHelper helper) {
+        RegistryAccess registries = helper.getLevel().registryAccess();
+        for (ResourceKey<MultiNoiseBiomeSourceParameterList> key : List.of(MultiNoiseBiomeSourceParameterLists.OVERWORLD,
+                MultiNoiseBiomeSourceParameterLists.NETHER)) {
+            Climate.ParameterList<Holder<Biome>> list = new Climate.ParameterList<>(registries
+                    .lookupOrThrow(Registries.MULTI_NOISE_BIOME_SOURCE_PARAMETER_LIST).getValueOrThrow(key).parameters().values());
+            BiomeIndex.Search<Holder<Biome>> search = BiomeIndex.of(list).search();
+            RandomSource random = RandomSource.create(6);
+            long[] point = new long[6];
+            for (int i = 0; i < 100_000; i++) {
+                Climate.ParameterPoint corner = list.values().get(random.nextInt(list.values().size())).getFirst();
+                List<Climate.Parameter> edges = List.of(corner.temperature(), corner.humidity(), corner.continentalness(),
+                        corner.erosion(), corner.depth(), corner.weirdness());
+                for (int d = 0; d < point.length; d++) {
+                    // Steps along one axis like a walk through the world, every fourth value on the edge of a biome.
+                    if (random.nextInt(4) == 0) {
+                        point[d] = random.nextInt(4) == 0 ? random.nextInt(30_000) - 15_000
+                                : random.nextBoolean() ? edges.get(d).min() : edges.get(d).max();
+                    }
+                }
+                Holder<Biome> expected = list.findValue(new Climate.TargetPoint(point[0], point[1], point[2], point[3],
+                        point[4], point[5]));
+                if (search.find(point[0], point[1], point[2], point[3], point[4], point[5]) != expected) {
+                    helper.fail(key.identifier() + ": another biome at " + Arrays.toString(point));
+                    return;
+                }
+            }
+        }
+        helper.succeed();
+    }
+
+    /**
+     * Vanilla's surface rules must run as our own program (its constructor compares it with the game's rules on samples
+     * of every biome and falls back to them, which nobody would notice but by the speed), and the biome of a block must
+     * be the one the level's own fuzzy zoom gives.
+     */
+    @GameTest(template = "empty")
+    public static void surfaceRulesAreTranslated(GameTestHelper helper) {
+        RegistryAccess registries = helper.getLevel().registryAccess();
+        var presets = registries.lookupOrThrow(Registries.MULTI_NOISE_BIOME_SOURCE_PARAMETER_LIST);
+        var settings = registries.lookupOrThrow(Registries.NOISE_SETTINGS);
+        List<NoiseBasedChunkGenerator> generators = List.of(overworldGenerator(registries),
+                new NoiseBasedChunkGenerator(MultiNoiseBiomeSource.createFromPreset(
+                        presets.getOrThrow(MultiNoiseBiomeSourceParameterLists.NETHER)),
+                        settings.getOrThrow(NoiseGeneratorSettings.NETHER)),
+                new NoiseBasedChunkGenerator(TheEndBiomeSource.create(registries.lookupOrThrow(Registries.BIOME)),
+                        settings.getOrThrow(NoiseGeneratorSettings.END)));
+        Random random = new Random(5);
+        for (NoiseBasedChunkGenerator generator : generators) {
+            NoiseGeneratorSettings noise = generator.generatorSettings().value();
+            SurfaceSampler sampler = new SurfaceSampler(registries, noise, generator.getBiomeSource(), SEED);
+            VanillaSurface surface = new VanillaSurface(generator, sampler, registries, SEED);
+            helper.assertTrue(surface.translated(), "the surface rules fell back to the game's objects");
+            BiomeManager level = new BiomeManager(sampler::noiseBiome, BiomeManager.obfuscateSeed(SEED));
+            for (int n = 0; n < 2000; n++) {
+                BlockPos pos = new BlockPos(random.nextInt(8000) - 4000, random.nextInt(sampler.minY(), sampler.maxY()),
+                        random.nextInt(8000) - 4000);
+                VanillaSurface.Pass pass = surface.pass(pos.getX(), pos.getZ(), (x, z) -> 64, n % 2 == 0);
+                Holder<Biome> biome = pass.biome(pos.getX(), pos.getY(), pos.getZ());
+                helper.assertTrue(biome == level.getBiome(pos), "biome at " + pos + " is " + biome.getRegisteredName());
+            }
+        }
+        helper.succeed();
     }
 }

@@ -49,6 +49,11 @@ public final class GroundCover {
     private GroundCover() {
     }
 
+    /** The world is closed: its biomes, and with them all of its registries, must not stay in memory. */
+    public static void forget() {
+        CACHE.clear();
+    }
+
     /**
      * The plant standing on a column, or null.
      *

@@ -7,6 +7,7 @@ import net.minecraft.resources.RegistryDataLoader;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.packs.repository.PackRepository;
+import net.minecraft.world.level.biome.Climate;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.level.levelgen.structure.StructurePiece;
 import net.minecraft.world.level.levelgen.structure.TerrainAdjustment;
@@ -51,6 +52,13 @@ public interface Platform {
     /** What a piece says about the terrain under it, null when it leaves that to the game. */
     @Nullable
     PieceBeard pieceBeard(StructurePiece piece);
+
+    /**
+     * Hands what the loader keeps in a world's climate sampler, beside its noises, on to our own sampler for that world:
+     * the loader's changes to the game's biome sources look for it there.
+     */
+    default void copyClimateSeed(Climate.Sampler world, Climate.Sampler ours) {
+    }
 
     /** Whether the player's client registered the payload type (has this mod). */
     boolean hasChannel(ServerPlayer player, CustomPacketPayload.Type<?> type);

@@ -1,14 +1,11 @@
 package com.pockyl.dhturbo.surface;
 
-import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
-import it.unimi.dsi.fastutil.ints.Int2ObjectRBTreeMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectSortedMap;
-import it.unimi.dsi.fastutil.ints.IntRBTreeSet;
-import it.unimi.dsi.fastutil.ints.IntSortedSet;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2IntMap;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Reference2IntOpenHashMap;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.HolderSet;
@@ -33,7 +30,7 @@ import com.pockyl.dhturbo.DhTurbo;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
-import java.util.Collections;
+import java.util.BitSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -61,6 +58,8 @@ public final class RealTrees {
     public static final int MARGIN = 8;
     /** Chunks within this many blocks of a tile are replayed: a tree's origin can be anywhere in its chunk. */
     private static final int CHUNK_REACH = 8;
+    /** Rows of chunks a tree can reach into beyond its own. */
+    private static final int ROW_REACH = 2;
 
     private final ChunkGenerator generator;
     private final SurfaceSampler sampler;
@@ -156,10 +155,19 @@ public final class RealTrees {
      */
     public TileTrees plant(SurfaceTile area, int minX, int minZ, int width, BlockState[] groundTops) {
         int spacing = area.spacing;
+        // Trees ask for the ground more than for anything else; a shift is much cheaper than the area's own division.
+        boolean shifts = Integer.bitCount(spacing) == 1;
+        int shift = Integer.numberOfTrailingZeros(spacing);
+        int last = area.width - 1;
         VirtualLevel.Terrain terrain = new VirtualLevel.Terrain() {
             @Override
             public int ground(int x, int z) {
-                return area.heightAt(x, z);
+                if (!shifts) {
+                    return area.heightAt(x, z);
+                }
+                int i = Math.max(0, Math.min(x - area.minX >> shift, last));
+                int j = Math.max(0, Math.min(z - area.minZ >> shift, last));
+                return area.heights[i + j * area.width];
             }
 
             @Override
@@ -181,66 +189,109 @@ public final class RealTrees {
                 return Math.abs(y - ground) <= 8 ? area.biomeAt(x, z) : sampler.biome(x, y, z);
             }
         };
-        Long2ObjectMap<BlockState> writes = place(minX - CHUNK_REACH, minZ - CHUNK_REACH, width * spacing + 2 * CHUNK_REACH, terrain);
+        int size = width * spacing;
+        List<VirtualLevel> rows = grow(minX - CHUNK_REACH, minZ - CHUNK_REACH, size + 2 * CHUNK_REACH, terrain);
 
         int columns = width * width;
-        List<Int2ObjectSortedMap<BlockState>> placed = new ArrayList<>(Collections.nCopies(columns, null));
-        BlockState[] tops = new BlockState[columns];
-        BlockState[] plantsOnGround = new BlockState[columns];
-        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
-        for (Long2ObjectMap.Entry<BlockState> entry : writes.long2ObjectEntrySet()) {
-            BlockState state = entry.getValue();
-            if (state.isAir()) {
-                continue;
-            }
-            pos.set(entry.getLongKey());
-            int i = Math.floorDiv(pos.getX() - minX, spacing);
-            int j = Math.floorDiv(pos.getZ() - minZ, spacing);
-            if (i < 0 || j < 0 || i >= width || j >= width) {
-                continue;
-            }
-            int cornerX = minX + i * spacing;
-            int cornerZ = minZ + j * spacing;
-            boolean corner = pos.getX() == cornerX && pos.getZ() == cornerZ;
-            // Distant Horizons merges real columns slice by slice and only air loses: a wide column holds wood and leaves
-            // wherever any column under it does, or forests come out thinner than the real ones. What lies on the ground
-            // stays with the corner, like the ground itself.
-            if (!corner && !state.is(BlockTags.LEAVES) && !state.is(BlockTags.LOGS)) {
-                continue;
-            }
-            int index = i + j * width;
-            int relative = pos.getY() - terrain.ground(cornerX, cornerZ);
-            if (relative == -1) {
-                if (!state.is(BlockTags.LOGS) && !state.is(Blocks.DIRT)) {
-                    tops[index] = state;
-                }
-            } else if (relative >= 0) {
-                if (!state.blocksMotion() && !state.is(BlockTags.LEAVES)) {
-                    // Grass, flowers, sugar cane: the lowest one stands on the ground.
-                    if (relative == 0 && state.getFluidState().isEmpty()) {
-                        plantsOnGround[index] = state;
-                    }
-                    continue;
-                }
-                Int2ObjectSortedMap<BlockState> blocks = placed.get(index);
-                if (blocks == null) {
-                    blocks = new Int2ObjectRBTreeMap<>();
-                    placed.set(index, blocks);
-                }
-                if (corner || !blocks.containsKey(relative)) {
-                    blocks.put(relative, state);
-                }
+        int[] grounds = new int[columns];
+        for (int j = 0; j < width; j++) {
+            for (int i = 0; i < width; i++) {
+                grounds[i + j * width] = terrain.ground(minX + i * spacing, minZ + j * spacing);
             }
         }
+        ColumnStacks placed = new ColumnStacks(columns);
+        BlockState[] tops = new BlockState[columns];
+        BlockState[] plantsOnGround = new BlockState[columns];
+        Kinds kinds = new Kinds();
+        for (int n = 0; n < rows.size(); n++) {
+            int row = n;
+            rows.get(row).placed().forEach(minX, minZ, minX + size - 1, minZ + size - 1, (x, y, z, state) -> {
+                int kind = kinds.of(state);
+                if ((kind & Kinds.AIR) != 0 || replaced(rows, row, x, y, z)) {
+                    return;
+                }
+                int i = (x - minX) / spacing;
+                int j = (z - minZ) / spacing;
+                int rank = x - minX - i * spacing + (z - minZ - j * spacing) * spacing;
+                // Distant Horizons merges real columns slice by slice and only air loses: a wide column holds wood and
+                // leaves wherever any column under it does, or forests come out thinner than the real ones. What lies on
+                // the ground stays with the corner, like the ground itself.
+                if (rank != 0 && (kind & (Kinds.LEAVES | Kinds.LOG)) == 0) {
+                    return;
+                }
+                int index = i + j * width;
+                int relative = y - grounds[index];
+                if (relative == -1) {
+                    if ((kind & Kinds.LOG) == 0 && !state.is(Blocks.DIRT)) {
+                        tops[index] = state;
+                    }
+                } else if (relative >= 0) {
+                    if ((kind & (Kinds.MOTION | Kinds.LEAVES)) == 0) {
+                        // Grass, flowers, sugar cane: the lowest one stands on the ground.
+                        if (relative == 0 && state.getFluidState().isEmpty()) {
+                            plantsOnGround[index] = state;
+                        }
+                        return;
+                    }
+                    placed.put(index, relative, rank, state);
+                }
+            });
+        }
+        rows.forEach(level -> level.placed().release());
 
         FakeTrees.Canopy[] canopies = new FakeTrees.Canopy[columns];
         boolean trunks = spacing <= FakeTrees.TRUNK_MAX_SPACING;
         for (int index = 0; index < columns; index++) {
-            if (placed.get(index) != null) {
-                canopies[index] = canopy(placed.get(index), trunks);
+            ColumnStacks.Stack stack = placed.get(index);
+            if (stack != null) {
+                canopies[index] = canopy(stack.blocks(), stack.bottom(), trunks);
             }
         }
         return new TileTrees(canopies, tops, plantsOnGround);
+    }
+
+    /**
+     * Whether a later row of chunks put a block at the same place: the last one stands there, but over air (a later row's
+     * removals) what is there is kept.
+     */
+    private static boolean replaced(List<VirtualLevel> rows, int row, int x, int y, int z) {
+        for (int later = row + 1; later < rows.size() && later <= row + ROW_REACH; later++) {
+            BlockState state = rows.get(later).placed().get(x, y, z);
+            if (state != null && !state.isAir()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** What {@link #plant} asks about the blocks trees are made of, remembered: a forest is millions of a few blocks. */
+    private static final class Kinds {
+        static final int AIR = 1;
+        static final int LEAVES = 2;
+        static final int LOG = 4;
+        static final int MOTION = 8;
+
+        private final Reference2IntOpenHashMap<BlockState> known = new Reference2IntOpenHashMap<>();
+        private BlockState last;
+        private int lastKind;
+
+        Kinds() {
+            known.defaultReturnValue(-1);
+        }
+
+        int of(BlockState state) {
+            if (state != last) {
+                int kind = known.getInt(state);
+                if (kind < 0) {
+                    kind = (state.isAir() ? AIR : 0) | (state.is(BlockTags.LEAVES) ? LEAVES : 0) | (state.is(BlockTags.LOGS) ? LOG : 0)
+                            | (state.blocksMotion() ? MOTION : 0);
+                    known.put(state, kind);
+                }
+                last = state;
+                lastKind = kind;
+            }
+            return lastKind;
+        }
     }
 
     /**
@@ -254,33 +305,35 @@ public final class RealTrees {
      */
     @Nullable
     public static FakeTrees.Canopy canopy(Int2ObjectSortedMap<BlockState> blocks, boolean trunks) {
+        if (blocks.isEmpty()) {
+            return null;
+        }
+        int bottom = blocks.firstIntKey();
+        BlockState[] stack = new BlockState[blocks.lastIntKey() - bottom + 1];
+        blocks.forEach((y, state) -> stack[y - bottom] = state);
+        return canopy(stack, bottom, trunks);
+    }
+
+    /** Same with the blocks from height {@code bottom} up, null where there is none. */
+    @Nullable
+    private static FakeTrees.Canopy canopy(BlockState[] blocks, int bottom, boolean trunks) {
         List<FakeTrees.Span> spans = new ArrayList<>(2);
         boolean show = trunks;
         BlockState run = null;
         int from = 0;
-        int to = 0;
-        for (Int2ObjectMap.Entry<BlockState> entry : blocks.int2ObjectEntrySet()) {
-            int y = entry.getIntKey();
-            BlockState state = entry.getValue();
-            show |= !isWood(state);
-            if (!show) {
-                continue;
-            }
-            if (run != null && (y != to || state.getBlock() != run.getBlock())) {
-                spans.add(new FakeTrees.Span(run, from, to));
+        for (int n = 0; n <= blocks.length; n++) {
+            BlockState state = n < blocks.length ? blocks[n] : null;
+            show |= state != null && !isWood(state);
+            if (run != null && (state == null || state.getBlock() != run.getBlock())) {
+                spans.add(new FakeTrees.Span(run, from, bottom + n));
                 run = null;
             }
-            if (run == null) {
+            if (run == null && show && state != null) {
                 run = state;
-                from = y;
+                from = bottom + n;
             }
-            to = y + 1;
         }
-        if (run == null) {
-            return null;
-        }
-        spans.add(new FakeTrees.Span(run, from, to));
-        return new FakeTrees.Canopy(spans);
+        return spans.isEmpty() ? null : new FakeTrees.Canopy(spans);
     }
 
     /** What holds a tree up: logs, the stems of huge mushrooms, mangrove roots. */
@@ -289,16 +342,32 @@ public final class RealTrees {
     }
 
     /**
-     * Replays the tree features of every chunk overlapping the block area and returns the blocks they placed.
+     * Replays the tree features of every chunk overlapping the block area and returns the blocks they placed, by position.
      * Trees of neighbouring chunks reach a few blocks in, so callers pass an area a chunk larger than they need.
      */
     Long2ObjectMap<BlockState> place(int minX, int minZ, int size, VirtualLevel.Terrain terrain) {
+        Long2ObjectMap<BlockState> writes = new Long2ObjectOpenHashMap<>();
+        for (VirtualLevel row : grow(minX, minZ, size, terrain)) {
+            row.placed().forEach((x, y, z, state) -> {
+                long key = BlockPos.asLong(x, y, z);
+                if (!state.isAir() || !writes.containsKey(key)) {
+                    writes.put(key, state);
+                }
+            });
+        }
+        return writes;
+    }
+
+    /**
+     * Replays the tree features of every chunk overlapping the block area. One virtual level per row of chunks, so rows
+     * can run on different workers. Trees of neighbouring rows then do not see each other while growing; vanilla's result
+     * there depends on chunk generation order anyway.
+     */
+    private List<VirtualLevel> grow(int minX, int minZ, int size, VirtualLevel.Terrain terrain) {
         int fromChunkX = minX >> 4;
         int fromChunkZ = minZ >> 4;
         int toChunkX = (minX + size - 1) >> 4;
         int toChunkZ = (minZ + size - 1) >> 4;
-        // One virtual level per row of chunks, so rows can run on different workers. Trees of neighbouring rows then
-        // do not see each other while growing; vanilla's result there depends on chunk generation order anyway.
         List<VirtualLevel> rows = new ArrayList<>();
         List<Runnable> tasks = new ArrayList<>();
         for (int chunkZ = fromChunkZ; chunkZ <= toChunkZ; chunkZ++) {
@@ -313,22 +382,15 @@ public final class RealTrees {
             });
         }
         SurfaceTile.run(tasks);
-        Long2ObjectMap<BlockState> writes = new Long2ObjectOpenHashMap<>();
         for (VirtualLevel level : rows) {
             failures.add(level.failures());
-            for (Long2ObjectMap.Entry<BlockState> entry : level.writes().long2ObjectEntrySet()) {
-                BlockState previous = writes.get(entry.getLongKey());
-                // Where crowns of two rows overlap keep what is there over air (a later row's removals).
-                if (previous == null || !entry.getValue().isAir()) {
-                    writes.put(entry.getLongKey(), entry.getValue());
-                }
-            }
         }
-        return writes;
+        return rows;
     }
 
     private void decorate(VirtualLevel level, WorldgenRandom random, int blockX, int blockZ, VirtualLevel.Terrain terrain) {
-        IntSortedSet features = new IntRBTreeSet();
+        BitSet features = new BitSet();
+        int[] added = null;
         // Vanilla takes the features of every biome in the 3x3 chunks around; sampling the surface around the chunk
         // finds the same ones for trees, which only grow on the surface.
         for (int dx = -8; dx <= 24; dx += 16) {
@@ -336,10 +398,11 @@ public final class RealTrees {
                 int x = blockX + dx;
                 int z = blockZ + dz;
                 int[] trees = biomeTrees.get(terrain.biome(x, terrain.ground(x, z), z));
-                if (trees != null) {
+                if (trees != null && trees != added) {
                     for (int index : trees) {
-                        features.add(index);
+                        features.set(index);
                     }
+                    added = trees;
                 }
             }
         }
@@ -348,7 +411,7 @@ public final class RealTrees {
         }
         long decorationSeed = random.setDecorationSeed(seed, blockX, blockZ);
         BlockPos origin = new BlockPos(blockX, minY, blockZ);
-        for (int index : features) {
+        for (int index = features.nextSetBit(0); index >= 0; index = features.nextSetBit(index + 1)) {
             random.setFeatureSeed(decorationSeed, index, STEP);
             try {
                 stepFeatures.get(index).placeWithBiomeCheck(level.view, generator, random, origin);

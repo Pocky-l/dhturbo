@@ -1,10 +1,13 @@
 package com.pockyl.dhturbo.neoforge;
 
 import net.neoforged.fml.loading.FMLEnvironment;
+import net.neoforged.fml.loading.FMLPaths;
 import net.neoforged.fml.loading.LoadingModList;
 import net.neoforged.fml.loading.moddiscovery.ModFileInfo;
 
 import com.pockyl.dhturbo.platform.LoaderInfo;
+
+import java.nio.file.Path;
 
 /** {@link LoaderInfo} on NeoForge: the loading mod list, which exists before any mod is constructed. */
 public final class NeoForgeLoaderInfo implements LoaderInfo {
@@ -16,6 +19,11 @@ public final class NeoForgeLoaderInfo implements LoaderInfo {
     @Override
     public boolean isDevelopment() {
         return !FMLEnvironment.isProduction();
+    }
+
+    @Override
+    public Path configDirectory() {
+        return FMLPaths.CONFIGDIR.get();
     }
 
     @Override

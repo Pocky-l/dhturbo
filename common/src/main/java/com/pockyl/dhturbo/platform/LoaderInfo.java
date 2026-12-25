@@ -1,5 +1,6 @@
 package com.pockyl.dhturbo.platform;
 
+import java.nio.file.Path;
 import java.util.ServiceLoader;
 
 /**
@@ -17,6 +18,9 @@ public interface LoaderInfo {
 
     /** The version of an installed mod, "?" when it is not known. */
     String modVersion(String modId);
+
+    /** The folder of the config files. */
+    Path configDirectory();
 
     static <T> T load(Class<T> type) {
         return ServiceLoader.load(type, type.getClassLoader()).findFirst()
