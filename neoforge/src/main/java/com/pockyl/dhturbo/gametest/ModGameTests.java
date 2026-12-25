@@ -14,6 +14,11 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.BiomeTags;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.TagKey;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.levelgen.structure.structures.JigsawStructure;
+import net.minecraft.world.level.levelgen.structure.Structure;
+import net.minecraft.world.level.levelgen.structure.StructureStart;
+import net.minecraft.world.level.levelgen.structure.pieces.StructurePieceSerializationContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LevelHeightAccessor;
 import net.minecraft.world.level.biome.Biome;
@@ -47,6 +52,8 @@ import net.minecraft.world.level.levelgen.feature.FeaturePlaceContext;
 import net.minecraft.world.level.levelgen.feature.configurations.NoneFeatureConfiguration;
 import net.minecraft.world.level.levelgen.feature.configurations.RandomPatchConfiguration;
 import net.minecraft.world.level.levelgen.placement.PlacedFeature;
+import net.minecraft.world.level.levelgen.placement.PlacementContext;
+import net.minecraft.world.level.levelgen.placement.PlacementModifier;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
@@ -84,14 +91,17 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.BitSet;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Optional;
 import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.UnaryOperator;
+import java.util.stream.Stream;
 
 /**
  * In-game tests, run headless by {@code gradlew runGameTestServer}.
@@ -1273,5 +1283,136 @@ public final class ModGameTests {
                 MultiNoiseBiomeSource.createFromPreset(registries.registryOrThrow(Registries.MULTI_NOISE_BIOME_SOURCE_PARAMETER_LIST)
                         .getHolderOrThrow(MultiNoiseBiomeSourceParameterLists.OVERWORLD)),
                 SEED);
+    }
+
+    /**
+     * Villages, outposts, bastions and every other jigsaw structure get the same pieces from our assembler as from the
+     * game's own code: the saved form (elements, boxes, rotations, junctions, in order) is compared.
+     */
+    @GameTest(template = "empty", timeoutTicks = 6000)
+    public static void jigsawsLaidOutLikeVanilla(GameTestHelper helper) throws Exception {
+        RealStructures structures = overworldStructures(helper);
+        StructurePieceSerializationContext context = StructurePieceSerializationContext.fromLevel(helper.getLevel());
+        // DHTURBO_JIGSAWS=<starts of each structure> for a thorough check.
+        int tries = Integer.parseInt(System.getenv().getOrDefault("DHTURBO_JIGSAWS", "4"));
+        for (Holder<Structure> structure : helper.getLevel().registryAccess().lookupOrThrow(Registries.STRUCTURE).listElements()
+                .filter(entry -> entry.value() instanceof JigsawStructure).toList()) {
+            long[] nanos = new long[2];
+            int pieces = 0;
+            for (int i = 0; i < tries; i++) {
+                ChunkPos chunk = new ChunkPos(37 * i - 700, 911 - 53 * i);
+                long begin = System.nanoTime();
+                StructureStart vanilla = structures.startAnywhere(structure, chunk, false);
+                long middle = System.nanoTime();
+                StructureStart ours = structures.startAnywhere(structure, chunk, true);
+                nanos[0] += middle - begin;
+                nanos[1] += System.nanoTime() - middle;
+                pieces += vanilla.getPieces().size();
+                if (!vanilla.createTag(context, chunk).equals(ours.createTag(context, chunk))) {
+                    helper.fail(structure.getRegisteredName() + " at " + chunk + " is laid out differently: "
+                            + ours.getPieces().size() + " pieces, vanilla " + vanilla.getPieces().size());
+                    return;
+                }
+            }
+            DhTurbo.LOGGER.info("{}: {} starts, {} pieces, vanilla {} ms, ours {} ms", structure.getRegisteredName(), tries,
+                    pieces, nanos[0] / 1_000_000, nanos[1] / 1_000_000);
+        }
+        helper.succeed();
+    }
+
+    /**
+     * A structure looks the same whatever was built before it: pieces that settle on the ground when first placed
+     * (shipwrecks, ruins, igloos) once kept the exact build's height in the coarse one.
+     */
+    @GameTest(template = "empty", timeoutTicks = 6000)
+    public static void structuresDoNotDependOnEarlierBuilds(GameTestHelper helper) {
+        List<RealStructures.Built> alone = overworldStructures(helper).around(-1500, -1500, 1500, 1500, false);
+        RealStructures structures = overworldStructures(helper);
+        structures.around(-1500, -1500, 1500, 1500, true);
+        List<RealStructures.Built> after = structures.around(-1500, -1500, 1500, 1500, false);
+        for (RealStructures.Built built : alone) {
+            RealStructures.Built second = same(after, built);
+            for (int x = built.minX(); second != null && x < built.minX() + built.sizeX(); x++) {
+                for (int z = built.minZ(); z < built.minZ() + built.sizeZ(); z++) {
+                    RealStructures.Column expected = built.columnAt(x, z);
+                    RealStructures.Column column = second.columnAt(x, z);
+                    if (expected == null ? column != null : column == null || expected.top() != column.top()
+                            || !Arrays.equals(expected.states(), column.states())) {
+                        helper.fail(built.name() + " at " + x + " " + z + " depends on an earlier build");
+                        return;
+                    }
+                }
+            }
+            if (second == null) {
+                helper.fail(built.name() + " is missing after an earlier build");
+                return;
+            }
+        }
+        helper.succeed();
+    }
+
+    /**
+     * Features on the virtual level run without vanilla's streams of positions. Each feature of the game must put the same
+     * blocks there and leave the random where vanilla's own streams leave it, or every later tree of a chunk moves.
+     */
+    @GameTest(template = "empty", timeoutTicks = 2400)
+    public static void placementsFollowVanilla(GameTestHelper helper) {
+        ServerLevel server = helper.getLevel();
+        RegistryAccess registries = server.registryAccess();
+        ChunkGenerator generator = new NoiseBasedChunkGenerator(
+                MultiNoiseBiomeSource.createFromPreset(registries.registryOrThrow(Registries.MULTI_NOISE_BIOME_SOURCE_PARAMETER_LIST)
+                        .getHolderOrThrow(MultiNoiseBiomeSourceParameterLists.OVERWORLD)),
+                registries.registryOrThrow(Registries.NOISE_SETTINGS).getHolderOrThrow(NoiseGeneratorSettings.OVERWORLD));
+        List<Holder.Reference<Biome>> biomes = registries.registryOrThrow(Registries.BIOME).holders().toList();
+        int placedSomething = 0;
+        for (Holder.Reference<PlacedFeature> holder : registries.registryOrThrow(Registries.PLACED_FEATURE).holders().toList()) {
+            PlacedFeature feature = holder.value();
+            Holder<Biome> biome = biomes.stream()
+                    .filter(each -> generator.getBiomeGenerationSettings(each).hasFeature(feature)).findFirst().orElse(biomes.getFirst());
+            for (int seed = 0; seed < 4; seed++) {
+                BlockPos origin = new BlockPos(0, server.getMinBuildHeight(), 0);
+                WorldGenLevel ours = flatLevel(server, biome);
+                RandomSource ourRandom = RandomSource.create(seed);
+                feature.placeWithBiomeCheck(ours, generator, ourRandom, origin);
+                if (VirtualLevels.failures(ours) > 0) {
+                    break;
+                }
+                WorldGenLevel vanilla = flatLevel(server, biome);
+                RandomSource vanillaRandom = RandomSource.create(seed);
+                placeWithStreams(feature, new PlacementContext(vanilla, generator, Optional.of(feature)), vanillaRandom, origin);
+                boolean placed = false;
+                for (BlockPos pos : BlockPos.betweenClosed(-24, 40, -24, 40, 110, 40)) {
+                    BlockState state = ours.getBlockState(pos);
+                    placed |= pos.getY() >= 70 && !state.isAir();
+                    // Vanilla shuffles the places for a bee nest without the seed: no two runs agree on them.
+                    if (state != vanilla.getBlockState(pos) && !state.is(Blocks.BEE_NEST)
+                            && !vanilla.getBlockState(pos).is(Blocks.BEE_NEST)) {
+                        helper.fail(holder.key().location() + " puts " + state + " at " + pos + ", vanilla " + vanilla.getBlockState(pos));
+                        return;
+                    }
+                }
+                if (ourRandom.nextLong() != vanillaRandom.nextLong()) {
+                    helper.fail(holder.key().location() + " uses the random differently than vanilla");
+                    return;
+                }
+                placedSomething += placed ? 1 : 0;
+            }
+        }
+        helper.assertTrue(placedSomething > 100, "Only " + placedSomething + " placements put something on the ground");
+        helper.succeed();
+    }
+
+    private static WorldGenLevel flatLevel(ServerLevel server, Holder<Biome> biome) {
+        return VirtualLevels.flat(70, biome, SEED, server.getMinBuildHeight(), server.getHeight(), server.registryAccess(),
+                server.dimensionType());
+    }
+
+    /** {@code PlacedFeature.placeWithContext} as vanilla writes it. */
+    private static void placeWithStreams(PlacedFeature feature, PlacementContext context, RandomSource random, BlockPos origin) {
+        Stream<BlockPos> positions = Stream.of(origin);
+        for (PlacementModifier modifier : feature.placement()) {
+            positions = positions.flatMap(pos -> modifier.getPositions(context, random, pos));
+        }
+        positions.forEach(pos -> feature.feature().value().place(context.getLevel(), context.generator(), random, pos));
     }
 }

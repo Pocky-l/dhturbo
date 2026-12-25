@@ -82,6 +82,14 @@ public final class VanillaSurface {
         int at(int x, int z);
     }
 
+    /** What fills an open block of a world without a single surface. */
+    static BlockState open(int y, int seaLevel, BlockState fluid) {
+        if (y >= seaLevel) {
+            return Blocks.AIR.defaultBlockState();
+        }
+        return y < Math.min(-54, seaLevel) ? Blocks.LAVA.defaultBlockState() : fluid;
+    }
+
     /** Starts the columns of one tile. */
     /**
      * @param exactBiomes every block's own biome (detailed tiles); otherwise the column takes the biome at its surface
@@ -96,6 +104,7 @@ public final class VanillaSurface {
         }
         pass.heights = heights;
         pass.exactBiomes = exactBiomes;
+        pass.singleBlocks = false;
         if (pass.quarts.size() > MAX_CACHED_QUARTS) {
             pass.quarts.clear();
         }
@@ -151,6 +160,8 @@ public final class VanillaSurface {
         private int columnX;
         private int columnZ;
         private Holder<Biome> columnBiome;
+        /** Whether the rules stand on the column of the last {@link #profileBlock}. */
+        private boolean singleBlocks;
         private final BlockColumn blockColumn = new BlockColumn() {
             @Override
             public BlockState getBlock(int y) {
@@ -203,6 +214,7 @@ public final class VanillaSurface {
             int minY = sampler.minY();
             columnX = x;
             columnZ = z;
+            singleBlocks = false;
             int surface = Math.max(ground, seaLevel);
             Holder<Biome> topBiome = biome(x, surface, z);
             columnBiome = topBiome;
@@ -266,6 +278,7 @@ public final class VanillaSurface {
             int minY = sampler.minY();
             columnX = x;
             columnZ = z;
+            singleBlocks = false;
             columnBiome = biome(x, Math.max(seaLevel, minY), z);
             column.bottom = minY;
             column.top = minY;
@@ -273,9 +286,7 @@ public final class VanillaSurface {
             BlockState fluid = settings.defaultFluid();
             for (int i = 0; i < solid.length; i++) {
                 int y = minY + i;
-                column.blocks[i] = solid[i] ? defaultBlock
-                        : y < seaLevel ? (y < Math.min(-54, seaLevel) ? Blocks.LAVA.defaultBlockState() : fluid)
-                        : Blocks.AIR.defaultBlockState();
+                column.blocks[i] = solid[i] ? defaultBlock : open(y, seaLevel, fluid);
             }
             rulesContext.updateXZ(x, z);
             int stoneDepthAbove = 0;
@@ -312,6 +323,41 @@ public final class VanillaSurface {
                 }
             }
             return column;
+        }
+
+        /**
+         * One solid block of {@link #profileColumn}, for features that look at a few blocks of a column: the rules only
+         * know the rock and fluid around the block, so the others need not be worked out.
+         */
+        public BlockState profileBlock(int x, int z, boolean[] solid, int y) {
+            int seaLevel = sampler.seaLevel();
+            int minY = sampler.minY();
+            if (!singleBlocks || x != columnX || z != columnZ) {
+                columnX = x;
+                columnZ = z;
+                columnBiome = biome(x, Math.max(seaLevel, minY), z);
+                rulesContext.updateXZ(x, z);
+                singleBlocks = true;
+            }
+            int stoneDepthAbove = 1;
+            int waterHeight = Integer.MIN_VALUE;
+            for (int above = y + 1; above - minY < solid.length; above++) {
+                if (solid[above - minY]) {
+                    stoneDepthAbove++;
+                } else if (open(above, seaLevel, settings.defaultFluid()).isAir()) {
+                    break;
+                } else {
+                    // The highest fluid under the next air counts.
+                    waterHeight = above + 1;
+                }
+            }
+            int stoneBottom = y;
+            while (stoneBottom > minY && solid[stoneBottom - 1 - minY]) {
+                stoneBottom--;
+            }
+            rulesContext.updateY(stoneDepthAbove, y - stoneBottom + 1, waterHeight, x, y, z);
+            BlockState replaced = rule.tryApply(x, y, z);
+            return replaced != null ? replaced : defaultBlock;
         }
 
         /** Raises the column's top to {@code top} (exclusive), filling with air. */

@@ -1,15 +1,21 @@
 package com.pockyl.dhturbo.surface;
 
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.RegistryAccess;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.level.LevelAccessor;
 import net.minecraft.world.level.WorldGenLevel;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.level.levelgen.placement.PlacedFeature;
+import net.minecraft.world.level.levelgen.placement.PlacementContext;
+import net.minecraft.world.level.levelgen.structure.BoundingBox;
+import net.minecraft.world.phys.shapes.DiscreteVoxelShape;
 
-import java.util.function.BooleanSupplier;
+import java.util.Set;
 
 /** Tells the pretend worlds features and structures are placed on apart from real ones (for hooks into vanilla). */
 public final class VirtualLevels {
@@ -21,8 +27,15 @@ public final class VirtualLevels {
     }
 
     /** Places a feature on a virtual level ({@link #is}), catching its failure there. */
-    public static boolean placeFeature(WorldGenLevel level, PlacedFeature feature, BooleanSupplier placement) {
-        return ((VirtualLevel.View) level).placeFeature(feature, placement);
+    public static boolean placeFeature(WorldGenLevel level, PlacedFeature feature, PlacementContext context, RandomSource random,
+                                       BlockPos pos) {
+        return ((VirtualLevel.View) level).placeFeature(feature, context, random, pos);
+    }
+
+    /** Finishes a tree grown on a virtual level: {@link TreeLeaves#settle}. */
+    public static DiscreteVoxelShape settleTree(LevelAccessor level, BoundingBox box, Set<BlockPos> logs, Set<BlockPos> decorations,
+                                                Set<BlockPos> roots) {
+        return ((VirtualLevel.View) level).settleTree(box, logs, decorations, roots);
     }
 
     /** Placed features that failed on a level from {@link #flat} so far. */

@@ -103,7 +103,8 @@ final class GoldenTiles {
         }).join();
     }
 
-    private static BlockState plain(BlockState state) {
+    /** Without the distance between leaves and logs: distant trees do not have it, and nobody can see it. */
+    static BlockState plain(BlockState state) {
         return state.hasProperty(BlockStateProperties.DISTANCE) ? state.setValue(BlockStateProperties.DISTANCE, 7) : state;
     }
 

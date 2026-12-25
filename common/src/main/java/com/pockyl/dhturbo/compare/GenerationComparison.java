@@ -810,7 +810,7 @@ public final class GenerationComparison {
             for (ColumnBuilder.Layer layer : layers) {
                 for (int y = layer.bottom(); y < layer.top(); y++) {
                     BlockState real = chunk.getBlockState(pos.setY(y + minY));
-                    boolean same = real == layer.state() || real.isAir() && layer.state().isAir();
+                    boolean same = GoldenTiles.plain(real) == GoldenTiles.plain(layer.state()) || real.isAir() && layer.state().isAir();
                     boolean visible = y + minY >= realGround - 8;
                     countTreeBlock(0, real.is(BlockTags.LOGS), layer.state().is(BlockTags.LOGS));
                     if (real.is(BlockTags.LOGS) || layer.state().is(BlockTags.LOGS)) {

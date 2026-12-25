@@ -6,10 +6,19 @@
   "compatibilityLevel": "JAVA_21",
   "mixins": [
     "CappedProcessorMixin",
+    "CountOnEveryLayerPlacementAccessor",
     "FullDataSourceProviderV2LevelMixin",
     "FullDataSourceV2Mixin",
+    "HeightmapPlacementAccessor",
+    "JigsawPlacementMixin",
+    "OceanMonumentPieceMixin",
     "PlacedFeatureMixin",
+    "PlacementFilterInvoker",
+    "RepeatingPlacementInvoker",
     "ServerLodRequestStateMixin",
+    "StructurePieceMixin",
+    "StructureTemplateMixin",
+    "TreeFeatureMixin",
     "WorldGenerationQueueMixin"
   ],
   "client": [

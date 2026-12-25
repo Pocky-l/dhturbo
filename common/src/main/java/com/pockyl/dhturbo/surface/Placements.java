@@ -1,0 +1,138 @@
+package com.pockyl.dhturbo.surface;
+
+import it.unimi.dsi.fastutil.objects.Reference2BooleanOpenHashMap;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Holder;
+import net.minecraft.util.RandomSource;
+import net.minecraft.util.valueproviders.IntProvider;
+import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.level.levelgen.placement.BiomeFilter;
+import net.minecraft.world.level.levelgen.placement.CountOnEveryLayerPlacement;
+import net.minecraft.world.level.levelgen.placement.CountPlacement;
+import net.minecraft.world.level.levelgen.placement.HeightmapPlacement;
+import net.minecraft.world.level.levelgen.placement.InSquarePlacement;
+import net.minecraft.world.level.levelgen.placement.NoiseBasedCountPlacement;
+import net.minecraft.world.level.levelgen.placement.NoiseThresholdCountPlacement;
+import net.minecraft.world.level.levelgen.placement.PlacedFeature;
+import net.minecraft.world.level.levelgen.placement.PlacementContext;
+import net.minecraft.world.level.levelgen.placement.PlacementModifier;
+
+import com.pockyl.dhturbo.mixin.CountOnEveryLayerPlacementAccessor;
+import com.pockyl.dhturbo.mixin.HeightmapPlacementAccessor;
+import com.pockyl.dhturbo.mixin.PlacementFilterInvoker;
+import com.pockyl.dhturbo.mixin.RepeatingPlacementInvoker;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Placed features on a virtual level: what {@code PlacedFeature.placeWithContext} does, without a stream per modifier
+ * and position (a patch of grass places its feature 32 to 96 times).
+ * <p>
+ * The random is used in exactly vanilla's order. Its streams hand every position through all later modifiers and into
+ * the feature before the next one is made, so this walks depth first; only {@code count_on_every_layer} works out all
+ * its positions first. Modifiers this class does not know (those of mods) are asked for their stream as in vanilla.
+ */
+final class Placements {
+    private final VirtualLevel level;
+    /** Answers of the biome filter for one feature: vanilla hashes the whole feature every time. */
+    private final Reference2BooleanOpenHashMap<Holder<Biome>> grows = new Reference2BooleanOpenHashMap<>();
+    private PlacedFeature growing;
+
+    Placements(VirtualLevel level) {
+        this.level = level;
+    }
+
+    boolean place(PlacedFeature feature, PlacementContext context, RandomSource random, BlockPos pos) {
+        return place(feature, feature.placement(), 0, context, random, pos);
+    }
+
+    private boolean place(PlacedFeature feature, List<PlacementModifier> modifiers, int from, PlacementContext context,
+                          RandomSource random, BlockPos start) {
+        BlockPos pos = start;
+        for (int i = from; i < modifiers.size(); i++) {
+            PlacementModifier modifier = modifiers.get(i);
+            Class<?> type = modifier.getClass();
+            int next = i + 1;
+            if (type == BiomeFilter.class && context.topFeature().isPresent()) {
+                if (!grows(context, pos)) {
+                    return false;
+                }
+            } else if (modifier instanceof PlacementFilterInvoker filter) {
+                if (!filter.dhturbo$shouldPlace(context, random, pos)) {
+                    return false;
+                }
+            } else if (type == InSquarePlacement.class) {
+                int x = random.nextInt(16) + pos.getX();
+                int z = random.nextInt(16) + pos.getZ();
+                pos = new BlockPos(x, pos.getY(), z);
+            } else if (type == HeightmapPlacement.class && modifier instanceof HeightmapPlacementAccessor heightmap) {
+                int y = context.getHeight(heightmap.dhturbo$heightmap(), pos.getX(), pos.getZ());
+                if (y <= context.getMinBuildHeight()) {
+                    return false;
+                }
+                pos = new BlockPos(pos.getX(), y, pos.getZ());
+            } else if (repeats(type) && modifier instanceof RepeatingPlacementInvoker repeating) {
+                int count = repeating.dhturbo$count(random, pos);
+                boolean placed = false;
+                for (int n = 0; n < count; n++) {
+                    placed |= place(feature, modifiers, next, context, random, pos);
+                }
+                return placed;
+            } else if (type == CountOnEveryLayerPlacement.class && modifier instanceof CountOnEveryLayerPlacementAccessor layers) {
+                boolean placed = false;
+                for (BlockPos each : everyLayer(layers.dhturbo$count(), random, pos)) {
+                    placed |= place(feature, modifiers, next, context, random, each);
+                }
+                return placed;
+            } else {
+                boolean[] placed = {false};
+                modifier.getPositions(context, random, pos)
+                        .forEach(each -> placed[0] |= place(feature, modifiers, next, context, random, each));
+                return placed[0];
+            }
+        }
+        return feature.feature().value().place(context.getLevel(), context.generator(), random, pos);
+    }
+
+    /** Modifiers that hand on their position a number of times; a mod's own may do more than that. */
+    private static boolean repeats(Class<?> type) {
+        return type == CountPlacement.class || type == NoiseThresholdCountPlacement.class || type == NoiseBasedCountPlacement.class;
+    }
+
+    private boolean grows(PlacementContext context, BlockPos pos) {
+        PlacedFeature feature = context.topFeature().orElseThrow();
+        if (feature != growing) {
+            grows.clear();
+            growing = feature;
+        }
+        Holder<Biome> biome = context.getLevel().getBiome(pos);
+        if (grows.containsKey(biome)) {
+            return grows.getBoolean(biome);
+        }
+        boolean result = context.generator().getBiomeGenerationSettings(biome).hasFeature(feature);
+        grows.put(biome, result);
+        return result;
+    }
+
+    /** {@code CountOnEveryLayerPlacement.getPositions}: tries on the highest floor of the chunk, then on the next one below... */
+    private List<BlockPos> everyLayer(IntProvider count, RandomSource random, BlockPos pos) {
+        List<BlockPos> positions = new ArrayList<>();
+        boolean found = true;
+        for (int layer = 0; found; layer++) {
+            found = false;
+            // Drawn anew for every comparison, as vanilla does it.
+            for (int n = 0; n < count.sample(random); n++) {
+                int x = random.nextInt(16) + pos.getX();
+                int z = random.nextInt(16) + pos.getZ();
+                int y = level.floor(x, level.height(Heightmap.Types.MOTION_BLOCKING, x, z), z, layer);
+                if (y != Integer.MAX_VALUE) {
+                    positions.add(new BlockPos(x, y, z));
+                    found = true;
+                }
+            }
+        }
+        return positions;
+    }
+}

@@ -43,6 +43,9 @@ final class ColumnCachingVisitor implements DensityFunction.Visitor {
             }
             return marker.wrapped();
         }
+        if (EndIslands.is(function)) {
+            return caches.computeIfAbsent(function, EndIslands::new);
+        }
         return function;
     }
 

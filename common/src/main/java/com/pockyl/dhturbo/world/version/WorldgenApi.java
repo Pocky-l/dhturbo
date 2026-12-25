@@ -14,6 +14,7 @@ import net.minecraft.world.level.StructureManager;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.BiomeGenerationSettings;
 import net.minecraft.world.level.biome.BiomeManager;
+import net.minecraft.world.level.biome.BiomeSource;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.ChunkGenerator;
@@ -33,6 +34,8 @@ import net.minecraft.world.level.levelgen.structure.pools.JigsawJunction;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplateManager;
 import net.minecraft.world.ticks.ProtoChunkTicks;
 
+import java.util.function.Supplier;
+
 /**
  * What differs between Minecraft versions in world generation. Every line of the mod has this class with the same
  * methods, so a change to the generator merges into all of them.
@@ -43,6 +46,16 @@ public final class WorldgenApi {
 
     public static ProtoChunk protoChunk(ChunkPos pos, LevelHeightAccessor height, RegistryAccess registries) {
         return new ProtoChunk(pos, UpgradeData.EMPTY, height, registries.registryOrThrow(Registries.BIOME), null);
+    }
+
+    /** A chunk that only stands in for others: whoever asks for its blocks gets what {@code refusal} makes, thrown. */
+    public static ProtoChunk standInChunk(LevelHeightAccessor height, RegistryAccess registries, Supplier<RuntimeException> refusal) {
+        return new ProtoChunk(ChunkPos.ZERO, UpgradeData.EMPTY, height, registries.registryOrThrow(Registries.BIOME), null) {
+            @Override
+            public LevelChunkSection getSection(int index) {
+                throw refusal.get();
+            }
+        };
     }
 
     public static ProtoChunk protoChunk(ChunkPos pos, LevelChunkSection[] sections, LevelHeightAccessor height,
@@ -67,11 +80,12 @@ public final class WorldgenApi {
                 level.structureManager(), chunk, level.getStructureManager());
     }
 
+    /** {@code biomes}: the generator's, or what the structure is to see around it. */
     public static StructureStart start(Holder<Structure> holder, RegistryAccess registries, ChunkGenerator generator,
-                                       RandomState random, StructureTemplateManager templates, long seed, ChunkPos pos,
+                                       BiomeSource biomes, RandomState random, StructureTemplateManager templates, long seed, ChunkPos pos,
                                        LevelHeightAccessor height) {
         Structure structure = holder.value();
-        return structure.generate(registries, generator, generator.getBiomeSource(), random, templates, seed, pos, 0, height,
+        return structure.generate(registries, generator, biomes, random, templates, seed, pos, 0, height,
                 structure.biomes()::contains);
     }
 
