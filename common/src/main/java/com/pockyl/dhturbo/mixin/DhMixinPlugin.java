@@ -128,6 +128,15 @@ public final class DhMixinPlugin implements IMixinConfigPlugin {
                     List.of(Requirement.method("recursivelyLightAdjacentDataPoints", false),
                             Requirement.member("bakeDataSourceSkyLight")),
                     List.of())),
+            Map.entry("GeneratedFullDataSourceProviderMixin", new Hook(
+                    "com.seibel.distanthorizons.core.file.fullDatafile.GeneratedFullDataSourceProvider",
+                    "distant terrain goes on while chunks wait",
+                    List.of(Requirement.calls("canQueueRetrievalNow", "getTotalQueuedCount", 1)), List.of())),
+            Map.entry("ChunkUpdateQueueManagerMixin", new Hook(
+                    "com.seibel.distanthorizons.core.api.internal.chunkUpdating.ChunkUpdateQueueManager",
+                    "a core less for waiting chunks",
+                    List.of(Requirement.method("processQueue", false), Requirement.method("getQueuedCount", false),
+                            Requirement.member("preUpdateQueue")), List.of())),
             Map.entry("PriorityTaskPickerMixin", new Hook("com.seibel.distanthorizons.core.util.threading.PriorityTaskPicker",
                     "cores for the game while distant terrain loads",
                     List.of(Requirement.method("startNextTask", false), Requirement.calls("startNextTask", "intValue", 1)),

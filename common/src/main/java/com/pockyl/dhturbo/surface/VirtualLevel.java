@@ -39,6 +39,7 @@ import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.level.entity.EntityTypeTest;
 import net.minecraft.world.level.gameevent.GameEvent;
 import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.minecraft.world.level.levelgen.placement.PlacedFeature;
 import net.minecraft.world.level.levelgen.placement.PlacementContext;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
@@ -301,6 +302,9 @@ final class VirtualLevel {
 
     /** The {@link WorldGenLevel} side of the virtual level. */
     final class View implements WorldGenLevel {
+        @Nullable
+        private PlacementContext context;
+
         // Blocks and fluids.
 
         @Override
@@ -709,6 +713,13 @@ final class VirtualLevel {
                 FailingFeatures.failed(feature, registries, e);
                 return false;
             }
+        }
+
+        PlacementContext context(ChunkGenerator generator) {
+            if (context == null || context.generator() != generator) {
+                context = new PlacementContext(this, generator, Optional.empty());
+            }
+            return context;
         }
 
         DiscreteVoxelShape settleTree(BoundingBox box, Set<BlockPos> logs, Set<BlockPos> decorations, Set<BlockPos> roots) {

@@ -41,6 +41,9 @@ final class PlacedBlocks {
      */
     private static final ArrayDeque<BlockState[]> SPARE = new ArrayDeque<>();
     private static final int MAX_SPARE = 4096;
+    /** Chunks given back, without their cubes, about 2 KB each. */
+    private static final ArrayDeque<Chunk> SPARE_CHUNKS = new ArrayDeque<>();
+    private static final int MAX_SPARE_CHUNKS = 1024;
 
     private final int minY;
     private final int height;
@@ -124,7 +127,7 @@ final class PlacedBlocks {
         int chunkZ = z >> 4;
         Chunk chunk = chunk(chunkX, chunkZ);
         if (chunk == null) {
-            chunk = new Chunk(layers);
+            chunk = emptyChunk(layers);
             chunks.put(ChunkPos.asLong(chunkX, chunkZ), chunk);
             recent[recentSlot(chunkX, chunkZ)] = chunk;
         }
@@ -154,6 +157,15 @@ final class PlacedBlocks {
         chunk.unsettled[index] |= !lastSettled;
     }
 
+    private static Chunk emptyChunk(int layers) {
+        Chunk chunk;
+        synchronized (SPARE_CHUNKS) {
+            chunk = SPARE_CHUNKS.pollLast();
+        }
+        // Dimensions differ in height.
+        return chunk != null && chunk.cubes.length == layers << 2 ? chunk : new Chunk(layers);
+    }
+
     private static BlockState[] emptyCube() {
         BlockState[] cube;
         synchronized (SPARE) {
@@ -173,6 +185,14 @@ final class PlacedBlocks {
                             SPARE.addLast(cube);
                         }
                     }
+                }
+            }
+            Arrays.fill(chunk.cubes, null);
+            Arrays.fill(chunk.unsettled, false);
+            Arrays.fill(chunk.tops, Integer.MIN_VALUE);
+            synchronized (SPARE_CHUNKS) {
+                if (SPARE_CHUNKS.size() < MAX_SPARE_CHUNKS) {
+                    SPARE_CHUNKS.addLast(chunk);
                 }
             }
         }

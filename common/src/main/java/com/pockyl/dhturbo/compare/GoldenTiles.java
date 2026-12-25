@@ -15,7 +15,9 @@ import java.lang.management.ManagementFactory;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Random;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.UnaryOperator;
 
 /**
@@ -27,6 +29,8 @@ import java.util.function.UnaryOperator;
  */
 final class GoldenTiles {
     private static final int TILE_WIDTH = 64;
+    /** Hashes of the states' names: making the names anew was a third of the garbage this tool reported. */
+    private static final Map<BlockState, Integer> NAMES = new ConcurrentHashMap<>();
     private static final int RANGE = 20_000;
     private static final int WARM_UP = 12;
     /** Runs of up to this many tiles per detail level only check fingerprints: no warm-up. */
@@ -92,7 +96,7 @@ final class GoldenTiles {
             builder.build(minX, minZ, 1 << detail, TILE_WIDTH, (i, j, biome, layers) -> {
                 long column = biome.getRegisteredName().hashCode();
                 for (ColumnBuilder.Layer layer : layers) {
-                    column = column * 31 + plain(layer.state()).toString().hashCode();
+                    column = column * 31 + NAMES.computeIfAbsent(layer.state(), state -> plain(state).toString().hashCode());
                     column = column * 31 + layer.skyLight();
                     column = column * 31 + layer.bottom();
                     column = column * 31 + layer.top();

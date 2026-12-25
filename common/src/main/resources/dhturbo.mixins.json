@@ -5,7 +5,10 @@
   "plugin": "com.pockyl.dhturbo.mixin.DhMixinPlugin",
   "compatibilityLevel": "JAVA_21",
   "mixins": [
+    "BeehiveDecoratorMixin",
+    "BlockRotProcessorMixin",
     "CappedProcessorMixin",
+    "ChunkUpdateQueueManagerMixin",
     "CountOnEveryLayerPlacementAccessor",
     "DhLightingEngineMixin",
     "FullDataSourceProviderV2LevelMixin",
@@ -17,13 +20,16 @@
     "PlacementFilterInvoker",
     "RepeatingPlacementInvoker",
     "ServerLodRequestStateMixin",
+    "StateTestingPredicateMixin",
     "StructurePieceMixin",
+    "StructurePlaceSettingsAccessor",
     "StructureTemplateMixin",
     "TreeFeatureMixin",
     "WorldGenerationQueueMixin"
   ],
   "client": [
     "FullDataSourceProviderV2Mixin",
+    "GeneratedFullDataSourceProviderMixin",
     "LodQuadTreeMixin",
     "LodQuadTreeRequestMixin",
     "LodQuadTreeRequestV341Mixin",
