@@ -237,6 +237,7 @@ public final class RealTrees {
                 }
             });
         }
+        rows.forEach(level -> level.placed().release());
 
         FakeTrees.Canopy[] canopies = new FakeTrees.Canopy[columns];
         boolean trunks = spacing <= FakeTrees.TRUNK_MAX_SPACING;

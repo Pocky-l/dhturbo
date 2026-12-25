@@ -375,6 +375,58 @@ public final class ModGameTests {
         helper.succeed();
     }
 
+    /** With fewer workers allowed anyway, cutting down starts from those: from 8 to 4 would change nothing at a cap of 4. */
+    @GameTest(template = "empty")
+    public static void governorCutsBelowTheCap(GameTestHelper helper) {
+        LoadGovernor governor = new LoadGovernor(8);
+        LoadGovernor.Signal frame = governor.signal(22);
+        governor.cap(4);
+        int updates = 0;
+        while (governor.limit() == 8 && updates++ < 20) {
+            frame.measured(40);
+            governor.update();
+        }
+        helper.assertTrue(governor.limit() == 2, "from the 4 allowed to 2, not to " + governor.limit());
+        helper.succeed();
+    }
+
+    /** A fill counts while its tree is in use, and every fill ends once. */
+    @GameTest(template = "empty")
+    public static void fillsEndOnTheirOwn(GameTestHelper helper) {
+        HorizonFill.Fill first = HorizonFill.start();
+        HorizonFill.Fill second = HorizonFill.start();
+        first.covered();
+        helper.assertTrue(HorizonFill.filling() && !HorizonFill.sharpening(), "one of them has no view yet");
+        second.end();
+        helper.assertTrue(HorizonFill.filling() && HorizonFill.sharpening(), "the other one only gets finer");
+        first.end();
+        first.end();
+        helper.assertFalse(HorizonFill.filling() || HorizonFill.sharpening(), "all done");
+        helper.succeed();
+    }
+
+    /** Uploads get a fifth of the time that passed, whatever the frame rate, and never more than Distant Horizons wanted. */
+    @GameTest(template = "empty")
+    public static void uploadsLeaveTimeForTheFrame(GameTestHelper helper) {
+        long milli = 1_000_000L;
+        helper.assertTrue(HorizonFill.uploadShare(8 * milli, 10 * milli) == 2 * milli, "a fifth of the time");
+        helper.assertTrue(HorizonFill.uploadShare(8 * milli, 100 * milli) == 4 * milli, "a long frame is not made longer");
+        helper.assertTrue(HorizonFill.uploadShare(8 * milli, 0) == milli / 2, "always some progress");
+        helper.assertTrue(HorizonFill.uploadShare(milli, 100 * milli) == milli, "never more than wanted");
+        helper.assertTrue(HorizonFill.uploadShare(500 * milli, milli) == 500 * milli, "nobody watches: all at once");
+        helper.succeed();
+    }
+
+    /** Chunks the game loads anyway are left to it, those at the rim of the view are not: they lack their features. */
+    @GameTest(template = "empty")
+    public static void exactPassLeavesTheViewToTheGame(GameTestHelper helper) {
+        helper.assertTrue(ExactGate.inView(-3, 5, -3, 5, 6), "the player's own chunk");
+        helper.assertTrue(ExactGate.inView(0, 0, 5, 0, 6), "inside the view");
+        helper.assertFalse(ExactGate.inView(0, 0, 6, 0, 6), "the rim");
+        helper.assertFalse(ExactGate.inView(0, 0, 5, 5, 6), "the corner of the square");
+        helper.succeed();
+    }
+
     /** A server with Distant Horizons sends distant terrain, so it has no reason to hand out the seed. */
     @GameTest(template = "empty")
     public static void seedStaysOnServersWithDistantHorizons(GameTestHelper helper) {

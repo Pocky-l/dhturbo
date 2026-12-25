@@ -9,6 +9,7 @@ import net.minecraft.world.level.levelgen.structure.BoundingBox;
 
 import org.jetbrains.annotations.Nullable;
 
+import java.util.ArrayDeque;
 import java.util.Arrays;
 
 /**
@@ -33,6 +34,13 @@ final class PlacedBlocks {
     private static final int RECENT = 1 << RECENT_BITS;
     /** No chunk: far outside every world. */
     private static final long NONE = ChunkPos.asLong(Integer.MIN_VALUE, Integer.MIN_VALUE);
+
+    /**
+     * Cubes given back, empty, for the next level: they were a sixth of all garbage while a view fills, and what is alive when
+     * the collector stops the game makes that stop longer. At most 8 MB.
+     */
+    private static final ArrayDeque<BlockState[]> SPARE = new ArrayDeque<>();
+    private static final int MAX_SPARE = 4096;
 
     private final int minY;
     private final int height;
@@ -135,7 +143,7 @@ final class PlacedBlocks {
         int index = cube(x, fromBottom >> CUBE_BITS, z);
         BlockState[] cube = chunk.cubes[index];
         if (cube == null) {
-            cube = new BlockState[CUBE * CUBE * CUBE];
+            cube = emptyCube();
             chunk.cubes[index] = cube;
         }
         cube[cell(x, fromBottom, z)] = state;
@@ -144,6 +152,34 @@ final class PlacedBlocks {
             lastSettled = TreeLeaves.settled(state);
         }
         chunk.unsettled[index] |= !lastSettled;
+    }
+
+    private static BlockState[] emptyCube() {
+        BlockState[] cube;
+        synchronized (SPARE) {
+            cube = SPARE.pollLast();
+        }
+        return cube != null ? cube : new BlockState[CUBE * CUBE * CUBE];
+    }
+
+    /** Forgets all blocks. Only once nobody reads this level any more: its arrays go to other levels. */
+    void release() {
+        for (Chunk chunk : chunks.values()) {
+            for (BlockState[] cube : chunk.cubes) {
+                if (cube != null) {
+                    Arrays.fill(cube, null);
+                    synchronized (SPARE) {
+                        if (SPARE.size() < MAX_SPARE) {
+                            SPARE.addLast(cube);
+                        }
+                    }
+                }
+            }
+        }
+        chunks.clear();
+        Arrays.fill(recentKeys, NONE);
+        Arrays.fill(recent, null);
+        outside = null;
     }
 
     /**

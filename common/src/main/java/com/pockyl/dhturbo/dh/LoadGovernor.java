@@ -91,6 +91,8 @@ public final class LoadGovernor {
     private int hold = STEP_PERIODS;
     /** The last change was a step up: when it is too much, the step before was right. */
     private boolean steppedUp;
+    /** Workers something else allows meanwhile: cutting down starts from there. */
+    private int cap;
     private int trust;
     private int nextTrust = FIRST_TRUST;
 
@@ -100,6 +102,18 @@ public final class LoadGovernor {
         this.floor = Math.max(1, max / 4);
         this.top = this.max + 1;
         this.step = top;
+        this.cap = this.max;
+    }
+
+    /** Only this many workers run for now, whatever {@link #limit} says. */
+    public void cap(int workers) {
+        cap = Math.max(1, Math.min(max, workers));
+    }
+
+    /** A new load begins: that fewer workers were of no use before says nothing about it. */
+    public void forgetTrust() {
+        trust = 0;
+        nextTrust = FIRST_TRUST;
     }
 
     /** @param good the value in milliseconds up to which this signal is fine on every PC */
@@ -186,7 +200,7 @@ public final class LoadGovernor {
         if (steppedUp) {
             hold = Math.min(LONGEST_HOLD, hold * 2);
         }
-        step = steppedUp || step == top ? step - 1 : Math.max(floor, step / 2);
+        step = steppedUp || step == top ? step - 1 : Math.max(floor, Math.min(step, cap) / 2);
         steppedUp = false;
         changed();
     }

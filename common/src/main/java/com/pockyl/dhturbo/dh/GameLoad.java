@@ -49,6 +49,7 @@ public final class GameLoad {
     private static FrameClock.Frames periodFrames = FrameClock.frames();
     private static long periodStart;
     private static long periodTiles;
+    private static int fills;
     /** Set when this JVM does not tell what its collectors do. */
     private static boolean heapUnknown;
     private static long heapChecked;
@@ -71,12 +72,17 @@ public final class GameLoad {
     /** Tiles that may run now. */
     public static int tiles() {
         check();
-        int limit = GOVERNOR.limit();
+        int limit = Math.min(GOVERNOR.limit(), cap());
         return switch (heap) {
             case NONE -> limit;
             case TIGHT -> Math.max(1, Math.min(limit, GOVERNOR.max() / 2));
             case CRITICAL -> 1;
         };
+    }
+
+    /** The governor only sees a load that lasts. With all workers busy the game has no core to spare for its own bursts. */
+    private static int cap() {
+        return AUTOMATIC && HorizonFill.sharpening() ? Math.max(2, GOVERNOR.max() / 2) : GOVERNOR.max();
     }
 
     /** Tiles Distant Horizons may have under way, waiting ones included: each holds memory. */
@@ -169,6 +175,11 @@ public final class GameLoad {
         if (length > IDLE_NANOS || idle && unrestrained) {
             GOVERNOR.idle();
             return;
+        }
+        GOVERNOR.cap(cap());
+        if (fills != HorizonFill.begun()) {
+            fills = HorizonFill.begun();
+            GOVERNOR.forgetTrust();
         }
         GOVERNOR.update();
         if (DhTurbo.DEBUG && (GOVERNOR.limit() != before || GOVERNOR.unrestrained() != unrestrained)) {

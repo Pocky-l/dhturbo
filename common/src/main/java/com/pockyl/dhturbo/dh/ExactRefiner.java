@@ -53,6 +53,10 @@ final class ExactRefiner implements AutoCloseable {
     private final BiPredicate<Integer, Integer> realData;
     private final SavedChunks saved;
     private final LongSet finished = new LongOpenHashSet();
+    /** Batches left to the game for now; asking again costs a database query per chunk. */
+    private final LongSet leftToGame = new LongOpenHashSet();
+    private static final long LEFT_TO_GAME_NANOS = TimeUnit.SECONDS.toNanos(10);
+    private long leftSince;
     private final LongSet savedRead = new LongOpenHashSet();
     private final LongAdder refined = new LongAdder();
     private final ExactGate gate = new ExactGate();
@@ -124,7 +128,7 @@ final class ExactRefiner implements AutoCloseable {
      * generating. Filling the horizon takes minutes, a player's base should not.
      */
     private void nextBatch(List<int[]> positions) throws InterruptedException, ExecutionException {
-        long batch = nearestBatch(DhIntegration.lodRadiusChunks(), positions, savedRead, this::unreadSaved);
+        long batch = nearestBatch(DhIntegration.lodRadiusChunks(), positions, savedRead, this::unreadSaved, batchKey -> true);
         if (batch != Long.MAX_VALUE) {
             report(positions, "saved chunks");
             readSaved(ChunkPos.getX(batch), ChunkPos.getZ(batch));
@@ -144,7 +148,14 @@ final class ExactRefiner implements AutoCloseable {
             report(positions, "memory is short");
             return;
         }
-        batch = nearestBatch(radius, positions, finished, this::fastTiles);
+        if (System.nanoTime() - leftSince > LEFT_TO_GAME_NANOS) {
+            leftToGame.clear();
+            leftSince = System.nanoTime();
+        }
+        int viewDistance = level.getServer().getPlayerList().getViewDistance();
+        batch = nearestBatch(radius, positions, finished,
+                key -> anyChunk(key, (x, z) -> !inView(positions, x, z, viewDistance) && fast(x, z)),
+                key -> !anyChunk(key, this::fast));
         if (batch == Long.MAX_VALUE) {
             report(positions, "done");
         } else {
@@ -173,9 +184,11 @@ final class ExactRefiner implements AutoCloseable {
     /**
      * The nearest batch within the radius of a player that is wanted, or {@code Long.MAX_VALUE}.
      *
-     * @param done batches not to look at again; unwanted ones are added
+     * @param done    batches not to look at again; unwanted ones that are settled are added
+     * @param settled whether an unwanted batch stays unwanted
      */
-    private long nearestBatch(int radius, List<int[]> positions, LongSet done, LongPredicate wanted) {
+    private long nearestBatch(int radius, List<int[]> positions, LongSet done, LongPredicate wanted,
+                              LongPredicate settled) {
         long best = Long.MAX_VALUE;
         long bestDistance = Long.MAX_VALUE;
         int reach = radius / BATCH_CHUNKS + 1;
@@ -188,15 +201,17 @@ final class ExactRefiner implements AutoCloseable {
                 for (int dx = -reach; dx <= reach; dx++) {
                     long distance = (long) dx * dx + (long) dz * dz;
                     long key = ChunkPos.asLong(centerX + dx, centerZ + dz);
-                    if (distance >= bestDistance || done.contains(key)
+                    if (distance >= bestDistance || done.contains(key) || done == finished && leftToGame.contains(key)
                             || !ExactGate.reaches(chunkX, chunkZ, centerX + dx, centerZ + dz, BATCH_CHUNKS, radius)) {
                         continue;
                     }
                     if (wanted.test(key)) {
                         best = key;
                         bestDistance = distance;
-                    } else {
+                    } else if (settled.test(key)) {
                         done.add(key);
+                    } else {
+                        leftToGame.add(key);
                     }
                 }
             }
@@ -204,9 +219,19 @@ final class ExactRefiner implements AutoCloseable {
         return best;
     }
 
-    /** Whether a batch holds chunks Distant Horizons does not have and the real generator may draw. */
-    private boolean fastTiles(long batch) {
-        return anyChunk(batch, (x, z) -> !saved.exists(x, z) && !realData.test(x, z));
+    /** Whether Distant Horizons does not have this chunk and the real generator may draw it. */
+    private boolean fast(int x, int z) {
+        return !saved.exists(x, z) && !realData.test(x, z);
+    }
+
+    /** The game is about to load these chunks for a player: building them here as well was most of this pass after a teleport. */
+    private static boolean inView(List<int[]> positions, int x, int z, int viewDistance) {
+        for (int[] player : positions) {
+            if (ExactGate.inView(player[0] >> 4, player[1] >> 4, x, z, viewDistance)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Whether a batch holds saved chunks Distant Horizons does not have yet. */

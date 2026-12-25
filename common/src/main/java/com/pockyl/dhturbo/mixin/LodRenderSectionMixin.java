@@ -6,6 +6,7 @@ import it.unimi.dsi.fastutil.bytes.ByteArrayList;
 import com.seibel.distanthorizons.core.file.fullDatafile.V2.FullDataSourceProviderV2;
 import com.seibel.distanthorizons.api.enums.worldGeneration.EDhApiWorldGenerationStep;
 import com.seibel.distanthorizons.core.dataObjects.render.bufferBuilding.LodQuadBuilder;
+import com.seibel.distanthorizons.core.pos.DhSectionPos;
 import com.seibel.distanthorizons.core.render.QuadTree.LodRenderSection;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
@@ -28,6 +29,8 @@ abstract class LodRenderSectionMixin implements RenderSectionContent {
     private volatile int dhturbo$quads = -1;
     @Unique
     private volatile boolean dhturbo$generatedEmpty;
+    @Unique
+    private volatile boolean dhturbo$complete;
 
     @Shadow
     @Final
@@ -46,6 +49,11 @@ abstract class LodRenderSectionMixin implements RenderSectionContent {
         return dhturbo$generatedEmpty;
     }
 
+    @Override
+    public boolean dhturbo$complete() {
+        return dhturbo$complete;
+    }
+
     @Inject(method = "getAndBuildRenderData", at = @At("RETURN"))
     private void dhturbo$measure(CallbackInfoReturnable<LodQuadBuilder> callback) {
         if (dhturbo$broken) {
@@ -54,8 +62,12 @@ abstract class LodRenderSectionMixin implements RenderSectionContent {
         try {
             LodQuadBuilder builder = callback.getReturnValue();
             int quads = builder == null ? 0 : builder.getCurrentOpaqueQuadsCount() + builder.getCurrentTransparentQuadsCount();
+            // The finest sections cover nothing below them, so nobody asks whether they are complete.
+            boolean finest = DhSectionPos.getDetailLevel(pos) <= DhSectionPos.SECTION_MINIMUM_DETAIL_LEVEL;
+            boolean complete = (quads == 0 || !finest) && dhturbo$generated();
+            dhturbo$complete = complete;
             dhturbo$quads = quads;
-            dhturbo$generatedEmpty = quads == 0 && dhturbo$generated();
+            dhturbo$generatedEmpty = quads == 0 && complete;
         } catch (Throwable e) {
             dhturbo$broken = true;
             DhTurbo.LOGGER.error("DH Turbo's render diagnostics failed and are switched off", e);

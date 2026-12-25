@@ -12,9 +12,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - Distant terrain is generated much faster in the Overworld, the Nether and the End, and takes far less processor time and memory.
 - With automatic `threads`, the generator steps back while frames, server ticks or memory suffer, so weaker PCs stay smoother while the view fills.
+- Entering a world and teleporting put less load on the PC: Distant Horizons gets fewer threads for the first seconds, and its uploads take less of each frame.
+- Once the whole view is on screen, distant terrain gets finer with half the workers and shorter uploads, so the game stays smoother meanwhile.
+- After a long teleport the view fills with terrain several times sooner.
 - Distant villages and other structures come out the same every time a world is drawn.
 ### Fixed
 - Servers with compatible mods no longer leave players without distant terrain because of small differences in settings (thanks to Savroo, [#17](https://github.com/Pocky-l/dhturbo/issues/17)).
+- Huge blocks no longer replace finished distant terrain after a teleport, and the terrain no longer disappears and comes back.
 - On Fabric, the outer islands of the End get distant terrain. Until now it failed there.
 - The generator could freeze for good on ore-like features of some mods.
 
