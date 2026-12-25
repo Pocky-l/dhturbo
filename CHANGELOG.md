@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - `generator` setting: this mod, the Distant Horizons generator, or no new distant terrain at all. It replaces `enabled`, and an old `enabled = false` is carried over (idea: Creeper531, [#12](https://github.com/Pocky-l/dhturbo/issues/12)).
 - `trust_server_terrain` setting: generate distant terrain on a server even when its terrain differs from your game's ([#17](https://github.com/Pocky-l/dhturbo/issues/17)).
+- Support for [Distant Horizons](https://www.curseforge.com/minecraft/mc-mods/distant-horizons) 3.5.
 ### Changed
 - Distant terrain is generated much faster in the Overworld, the Nether and the End, and takes far less processor time and memory.
 - With automatic `threads`, the generator steps back while frames, server ticks or memory suffer, so weaker PCs stay smoother while the view fills.
