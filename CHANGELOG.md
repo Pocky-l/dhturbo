@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fixed a memory leak: worlds you left stayed partly in memory until the game was closed.
 - Fixed holes that stayed in the distance after flying fast.
 - Distant Horizons no longer keeps a CPU core busy just waiting while chunks load.
+- Distant Horizons reserves up to 90 MB less memory for lighting while chunks load.
 - Entering a world and teleporting put less load on the PC: Distant Horizons gets fewer threads for the first seconds, and its uploads take less of each frame.
 - Once the whole view is on screen, distant terrain gets finer with half the workers and shorter uploads, so the game stays smoother meanwhile.
 - After a long teleport the view fills with terrain several times sooner.
@@ -24,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Huge blocks no longer replace finished distant terrain after a teleport, and the terrain no longer disappears and comes back.
 - On Fabric, the outer islands of the End get distant terrain. Until now it failed there.
 - The generator could freeze for good on ore-like features of some mods.
+- Leaving a world while distant terrain was still loading froze the game for five seconds.
 
 ## [1.6.8] - 2026-12-20
 ### Fixed

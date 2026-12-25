@@ -11,6 +11,7 @@
     "ChunkUpdateQueueManagerMixin",
     "CountOnEveryLayerPlacementAccessor",
     "DhLightingEngineMixin",
+    "StableLightPosStackMixin",
     "FullDataSourceProviderV2LevelMixin",
     "FullDataSourceV2Mixin",
     "HeightmapPlacementAccessor",

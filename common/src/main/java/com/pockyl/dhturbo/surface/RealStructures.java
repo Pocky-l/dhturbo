@@ -5,8 +5,6 @@ import com.google.common.cache.CacheBuilder;
 import com.google.common.collect.MapMaker;
 import it.unimi.dsi.fastutil.longs.Long2DoubleMap;
 import it.unimi.dsi.fastutil.longs.Long2DoubleOpenHashMap;
-import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
-import it.unimi.dsi.fastutil.longs.Long2ObjectMaps;
 import it.unimi.dsi.fastutil.objects.Object2IntMap;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
@@ -726,7 +724,7 @@ public final class RealStructures implements GameLoad.Keeper {
         VirtualLevel level = new VirtualLevel(terrain, seed, minY, height, seaLevel, registries, dimensionType);
         placePieces(start, level);
         timings[3].add(System.nanoTime() - adaptDone);
-        Built result = new Built(name(structure), box, start.getChunkPos(), columns(box, level.writes()),
+        Built result = new Built(name(structure), box, start.getChunkPos(), columns(box, level.placed()),
                 groundMinX, groundMinZ, groundSize, 1, adapted);
         if (DhTurbo.DEBUG) {
             DhTurbo.LOGGER.debug("Built {} at {} in {} ms", name(structure), box.getCenter(),
@@ -775,7 +773,7 @@ public final class RealStructures implements GameLoad.Keeper {
         VirtualLevel level = new VirtualLevel(terrain, seed, minY, height, seaLevel, registries, dimensionType);
         placePieces(start, level);
         timings[3].add(System.nanoTime() - begin);
-        return new Built(name(start.getStructure()), box, start.getChunkPos(), columns(box, level.writes()),
+        return new Built(name(start.getStructure()), box, start.getChunkPos(), columns(box, level.placed()),
                 box.minX(), box.minZ(), 1, 1, null);
     }
 
@@ -845,7 +843,7 @@ public final class RealStructures implements GameLoad.Keeper {
         VirtualLevel level = new VirtualLevel(terrain, seed, minY, height, seaLevel, registries, dimensionType);
         placePieces(start, level);
         timings[3].add(System.nanoTime() - adaptDone);
-        return new Built(name(structure), box, start.getChunkPos(), columns(box, level.writes()),
+        return new Built(name(structure), box, start.getChunkPos(), columns(box, level.placed()),
                 groundMinX, groundMinZ, groundSize, cell, adapted);
     }
 
@@ -1075,31 +1073,35 @@ public final class RealStructures implements GameLoad.Keeper {
     }
 
     /** The recorded blocks of a structure's box as columns of runs. */
-    private static Column[] columns(BoundingBox box, Long2ObjectMap<BlockState> writes) {
+    private static Column[] columns(BoundingBox box, PlacedBlocks placed) {
         int sizeX = box.getXSpan();
         int sizeZ = box.getZSpan();
+        int[] placedCount = new int[1];
+        placed.forEach((x, y, z, state) -> placedCount[0]++);
         // One number per block that sorts by column, then height, with the index of its state in the low bits.
-        long[] blocks = new long[writes.size()];
-        int count = 0;
+        long[] blocks = new long[placedCount[0]];
+        int[] used = new int[1];
         List<BlockState> states = new ArrayList<>();
         Reference2IntOpenHashMap<BlockState> stateIds = new Reference2IntOpenHashMap<>();
         stateIds.defaultReturnValue(-1);
-        for (Long2ObjectMap.Entry<BlockState> entry : Long2ObjectMaps.fastIterable(writes)) {
-            long pos = entry.getLongKey();
-            int i = BlockPos.getX(pos) - box.minX();
-            int j = BlockPos.getZ(pos) - box.minZ();
+        placed.forEach((x, y, z, state) -> {
+            int i = x - box.minX();
+            int j = z - box.minZ();
             if (i < 0 || j < 0 || i >= sizeX || j >= sizeZ) {
-                continue;
+                return;
             }
-            int id = stateIds.getInt(entry.getValue());
+            int id = stateIds.getInt(state);
             if (id < 0) {
                 id = states.size();
-                states.add(entry.getValue());
-                stateIds.put(entry.getValue(), id);
+                states.add(state);
+                stateIds.put(state, id);
             }
             // Heights fit in 12 bits (that is what a packed position has), states in 24.
-            blocks[count++] = (long) (i + j * sizeX) << 36 | (long) (BlockPos.getY(pos) + 2048) << 24 | id;
-        }
+            blocks[used[0]++] = (long) (i + j * sizeX) << 36 | (long) (y + 2048) << 24 | id;
+        });
+        int count = used[0];
+        // All copied, and the structure is built: nobody reads its level any more.
+        placed.release();
         Arrays.sort(blocks, 0, count);
         Column[] columns = new Column[sizeX * sizeZ];
         for (int from = 0; from < count; ) {

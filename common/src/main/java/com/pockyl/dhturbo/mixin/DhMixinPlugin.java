@@ -111,7 +111,8 @@ public final class DhMixinPlugin implements IMixinConfigPlugin {
                     List.of("LodQuadTreeMixin"))),
             Map.entry("LodRenderSectionMixin", new Hook("com.seibel.distanthorizons.core.render.QuadTree.LodRenderSection",
                     "no vanishing terrain while LODs change detail",
-                    List.of(Requirement.member("getAndBuildRenderData")),
+                    List.of(Requirement.member("getAndBuildRenderData"), Requirement.member("pos"),
+                            Requirement.member("fullDataSourceProvider")),
                     List.of("LodQuadTreeMixin"))),
             Map.entry("WorldGenerationQueueMixin", new Hook("com.seibel.distanthorizons.core.generation.queues.WorldGenerationQueue",
                     "more tiles under way at a time",
@@ -128,6 +129,10 @@ public final class DhMixinPlugin implements IMixinConfigPlugin {
                     List.of(Requirement.method("recursivelyLightAdjacentDataPoints", false),
                             Requirement.member("bakeDataSourceSkyLight")),
                     List.of())),
+            Map.entry("StableLightPosStackMixin", new Hook(
+                    "com.seibel.distanthorizons.core.generation.DhLightingEngine$StableLightPosStack",
+                    "less memory for lighting chunks",
+                    List.of(Requirement.method("<init>", false)), List.of())),
             Map.entry("GeneratedFullDataSourceProviderMixin", new Hook(
                     "com.seibel.distanthorizons.core.file.fullDatafile.GeneratedFullDataSourceProvider",
                     "distant terrain goes on while chunks wait",

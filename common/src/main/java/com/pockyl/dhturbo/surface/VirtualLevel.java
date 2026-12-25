@@ -1,7 +1,5 @@
 package com.pockyl.dhturbo.surface;
 
-import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
-import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.Holder;
@@ -176,13 +174,6 @@ final class VirtualLevel {
     /** The placed blocks. */
     PlacedBlocks placed() {
         return placed;
-    }
-
-    /** The placed blocks by position, collected on every call. */
-    Long2ObjectMap<BlockState> writes() {
-        Long2ObjectMap<BlockState> writes = new Long2ObjectOpenHashMap<>();
-        placed.forEach((x, y, z, state) -> writes.put(BlockPos.asLong(x, y, z), state));
-        return writes;
     }
 
     /** Placed features that failed here so far. */

@@ -1,12 +1,14 @@
 package com.pockyl.dhturbo.dh;
 
 import com.pockyl.dhturbo.Config;
+import com.pockyl.dhturbo.DhTurbo;
 import com.pockyl.dhturbo.world.TerrainSupport;
 
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ForkJoinPool;
+import java.util.concurrent.ForkJoinTask;
 import java.util.concurrent.ForkJoinWorkerThread;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -49,12 +51,26 @@ public final class WorkerPool {
                 current = workers;
                 if (current == null) {
                     ForkJoinPool pool = create(Config.threadCount());
-                    current = new Workers(pool, new TileGate(pool, GameLoad::tiles));
+                    current = new Workers(pool, new TileGate(task -> submit(pool, task), GameLoad::tiles));
                     workers = current;
                 }
             }
         }
         return current;
+    }
+
+    /**
+     * Starts a tile, never through the calling worker's own queue: a worker waiting for the bands of a structure may take tasks
+     * from there, and a whole tile inside an unfinished structure asks for that structure again.
+     */
+    private static void submit(ForkJoinPool pool, Runnable task) {
+        pool.externalSubmit(ForkJoinTask.adapt(() -> {
+            try {
+                task.run();
+            } catch (RuntimeException e) {
+                DhTurbo.LOGGER.error("A distant terrain tile failed", e);
+            }
+        }));
     }
 
     /** Runs tiles on the workers, as many at once as the game can bear. */
