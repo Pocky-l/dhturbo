@@ -6,26 +6,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.7.0] - Unreleased
 ### Added
-- `generator` setting: this mod, the Distant Horizons generator, or no new distant terrain at all. It replaces `enabled`, and an old `enabled = false` is carried over (idea: Creeper531, [#12](https://github.com/Pocky-l/dhturbo/issues/12)).
-- `trust_server_terrain` setting: generate distant terrain on a server even when its terrain differs from your game's ([#17](https://github.com/Pocky-l/dhturbo/issues/17)).
 - Support for [Distant Horizons](https://www.curseforge.com/minecraft/mc-mods/distant-horizons) 3.5.
+- `generator` setting: this mod, the Distant Horizons generator, or no new distant terrain at all. It replaces `enabled` (idea: Creeper531, [#12](https://github.com/Pocky-l/dhturbo/issues/12)).
+- `trust_server_terrain` setting: generate distant terrain on a server even when its terrain differs from your game's ([#17](https://github.com/Pocky-l/dhturbo/issues/17)).
 ### Changed
-- Distant terrain is generated much faster in the Overworld, the Nether and the End, and takes far less processor time and memory.
-- With automatic `threads`, the generator steps back while frames, server ticks or memory suffer, so weaker PCs stay smoother while the view fills.
-- Fixed a memory leak: worlds you left stayed partly in memory until the game was closed.
-- Fixed holes that stayed in the distance after flying fast.
-- Distant Horizons no longer keeps a CPU core busy just waiting while chunks load.
-- Distant Horizons reserves up to 90 MB less memory for lighting while chunks load.
-- Entering a world and teleporting put less load on the PC: Distant Horizons gets fewer threads for the first seconds, and its uploads take less of each frame.
-- Once the whole view is on screen, distant terrain gets finer with half the workers and shorter uploads, so the game stays smoother meanwhile.
+- The game stays much smoother while distant terrain loads after joining a world or teleporting.
+- Distant terrain takes far less processor time in the Overworld, the Nether and the End.
+- With automatic `threads`, the generator steps back while frames, server ticks or memory suffer.
 - After a long teleport the view fills with terrain several times sooner.
 - Distant villages and other structures come out the same every time a world is drawn.
+- Distant Horizons no longer keeps a CPU core busy just waiting while chunks load, and reserves up to 90 MB less memory.
 ### Fixed
-- Servers with compatible mods no longer leave players without distant terrain because of small differences in settings (thanks to Savroo, [#17](https://github.com/Pocky-l/dhturbo/issues/17)).
 - Huge blocks no longer replace finished distant terrain after a teleport, and the terrain no longer disappears and comes back.
-- On Fabric, the outer islands of the End get distant terrain. Until now it failed there.
-- The generator could freeze for good on ore-like features of some mods.
+- Holes no longer stay in the distance after flying fast.
+- Worlds you left stayed partly in memory until the game was closed.
 - Leaving a world while distant terrain was still loading froze the game for five seconds.
+- On Fabric, the outer islands of the End get distant terrain.
+- Servers with compatible mods no longer leave players without distant terrain because of small differences in settings (thanks to Savroo, [#17](https://github.com/Pocky-l/dhturbo/issues/17)).
+- The generator could freeze for good on ore-like features of some mods.
+- On a server, the log no longer gets a report every ten seconds while distant terrain loads.
 
 ## [1.6.8] - 2026-12-20
 ### Fixed

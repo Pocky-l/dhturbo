@@ -28,6 +28,9 @@ public final class WorkerPool {
     private static volatile long startedBefore;
     private static final Set<Thread> WORKERS = ConcurrentHashMap.newKeySet();
     private static volatile int workerPriority = WORKER_PRIORITY;
+    /** One broken tile is often followed by thousands: the first ones tell enough. */
+    private static final int MAX_LOGGED_ERRORS = 10;
+    private static final AtomicInteger LOGGED_ERRORS = new AtomicInteger();
     private static volatile boolean urgent;
 
     /**
@@ -68,7 +71,9 @@ public final class WorkerPool {
             try {
                 task.run();
             } catch (RuntimeException e) {
-                DhTurbo.LOGGER.error("A distant terrain tile failed", e);
+                if (LOGGED_ERRORS.incrementAndGet() <= MAX_LOGGED_ERRORS) {
+                    DhTurbo.LOGGER.error("A distant terrain tile failed", e);
+                }
             }
         }));
     }

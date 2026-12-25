@@ -202,9 +202,9 @@ Horizons threads, 6-core / 12-thread PC, 3 runs each in turns, medians. Seconds 
 |---|---|---|
 | Half of the land on screen | 3 or less | 11 |
 | 99% of the land on screen | 3 or less | 32 |
-| 95% of the picture as it ends up | 15 | 28 |
+| 95% of the picture as it ends up | 13.5 | 28 |
 
-Every tile is done after about 27 seconds. The first frames are at most two levels coarser than the finished ones, with no 32-block columns up front. With a limit of 60 FPS
+Every tile is done after about 19 seconds. The first frames are at most two levels coarser than the finished ones, with no 32-block columns up front. With a limit of 60 FPS
 the frame rate stays at 58 (lowest 52).
 
 In Distant Horizons' own pipeline: `/dh pregen` on a dedicated server with Distant Horizons 3.3.3 (its 6 world

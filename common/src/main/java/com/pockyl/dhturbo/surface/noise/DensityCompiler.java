@@ -347,7 +347,9 @@ public final class DensityCompiler {
          * So do the parts of a column that stay the same at every height.
          */
         private Node intern(Node node, List<Object> key, Node... inputs) {
-            if (inputs.length > 0 && Arrays.stream(inputs).allMatch(input -> input instanceof Nodes.Constant)) {
+            // Costly without a costly input: a noise, which depends on the position too (the Nether's are shifted by zero).
+            if (inputs.length > 0 && !node.costly
+                    && Arrays.stream(inputs).allMatch(input -> input instanceof Nodes.Constant)) {
                 return constant(node.compute(0, 0, 0));
             }
             Node same = nodes.putIfAbsent(key, node);

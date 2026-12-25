@@ -149,7 +149,7 @@ public final class ClientTurboQueue implements IFullDataSourceRetrievalQueue {
         }
         long now = System.nanoTime();
         long start = statsStart;
-        if (now - start >= STATS_INTERVAL_NANOS && statsStart == start) {
+        if (DhTurbo.DEBUG && now - start >= STATS_INTERVAL_NANOS && statsStart == start) {
             statsStart = now;
             DhTurbo.LOGGER.info("[client gen] {} last 10 s: {} requests ({} passed to download), {} tiles generated, {} failed, "
                     + "{} running, {} ms per tile", level, requested.getAndSet(0), delegated.getAndSet(0), generated.getAndSet(0),
