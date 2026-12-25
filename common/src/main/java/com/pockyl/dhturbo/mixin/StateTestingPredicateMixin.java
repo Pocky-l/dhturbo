@@ -13,9 +13,10 @@ import com.pockyl.dhturbo.surface.VirtualLevels;
 
 /**
  * Every try of a patch asks whether its block is air, and vanilla copies the position for that even when there is nothing to
- * add to it. The virtual level only reads the position.
+ * add to it. The virtual level only reads the position. C2ME overwrites this method with priority 1100, and only a mixin of
+ * a higher priority may inject into it.
  */
-@Mixin(targets = "net.minecraft.world.level.levelgen.blockpredicates.StateTestingPredicate")
+@Mixin(targets = "net.minecraft.world.level.levelgen.blockpredicates.StateTestingPredicate", priority = 1200)
 abstract class StateTestingPredicateMixin {
     @WrapOperation(method = "test(Lnet/minecraft/world/level/LevelAccessor;Lnet/minecraft/core/BlockPos;)Z", at = @At(value = "INVOKE",
             target = "Lnet/minecraft/core/BlockPos;offset(Lnet/minecraft/core/Vec3i;)Lnet/minecraft/core/BlockPos;"))
