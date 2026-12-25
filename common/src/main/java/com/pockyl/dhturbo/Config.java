@@ -93,6 +93,12 @@ public final class Config {
             .translation("dhturbo.configuration.share_worldgen")
             .define("share_worldgen", true);
 
+    public static final ModConfigSpec.BooleanValue TRUST_SERVER_TERRAIN = BUILDER
+            .comment("Client: on a server that shares its world generation, generate distant terrain even when it does not match",
+                    "the server's terrain. Turn on only if the log says it does not match and you know it does.")
+            .translation("dhturbo.configuration.trust_server_terrain")
+            .define("trust_server_terrain", false);
+
     public static final ModConfigSpec.ConfigValue<List<? extends String>> EXCLUDED_DIMENSIONS = BUILDER
             .comment("Dimensions whose distant terrain this mod leaves to the Distant Horizons generator, by id, for example",
                     "[\"minecraft:the_end\", \"twilightforest:twilight_forest\"]. That generator then draws its rough surface; for",

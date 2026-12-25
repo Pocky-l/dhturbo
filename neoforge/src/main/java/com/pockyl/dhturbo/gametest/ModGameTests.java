@@ -4,6 +4,7 @@ import it.unimi.dsi.fastutil.ints.Int2ObjectRBTreeMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectSortedMap;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
+import net.minecraft.core.Registry;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTest;
@@ -34,6 +35,7 @@ import net.minecraft.world.level.levelgen.RandomState;
 import net.minecraft.util.KeyDispatchDataCodec;
 import net.minecraft.world.level.levelgen.DensityFunction;
 import net.minecraft.world.level.levelgen.NoiseRouter;
+import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.levelgen.flat.FlatLevelGeneratorSettings;
 import net.minecraft.util.RandomSource;
@@ -77,6 +79,7 @@ import com.pockyl.dhturbo.world.LevelGenInfo;
 import com.pockyl.dhturbo.world.TerrainSupport;
 import com.pockyl.dhturbo.world.WorldgenLoader;
 
+import io.netty.buffer.Unpooled;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
@@ -1090,7 +1093,7 @@ public final class ModGameTests {
         LevelGenInfo info = LevelGenInfo.describe(Level.OVERWORLD, settings, biomes, server).orElseThrow();
         RegistryAccess loaded = WorldgenLoader.get();
         LevelGenInfo.Resolved resolved = info.resolve(loaded);
-        if (resolved == null) {
+        if (resolved == null || !resolved.same()) {
             helper.fail("The worldgen loaded from data packs does not match the server's: " + info);
             return;
         }
@@ -1132,6 +1135,36 @@ public final class ModGameTests {
     }
 
     /** Terrain and biomes share column caches: not a single biome may come out different from the game's sampler. */
+    /** A mod on the server changed the surface rules: other settings, same land. Clients decide by the land. */
+    @GameTest(template = "empty")
+    public static void clientsJudgeTheTerrainNotItsSettings(GameTestHelper helper) {
+        RegistryAccess registries = helper.getLevel().registryAccess();
+        Registry<NoiseGeneratorSettings> all = registries.registryOrThrow(Registries.NOISE_SETTINGS);
+        NoiseGeneratorSettings overworld = all.getOrThrow(NoiseGeneratorSettings.OVERWORLD);
+        MultiNoiseBiomeSource biomes = MultiNoiseBiomeSource.createFromPreset(registries
+                .registryOrThrow(Registries.MULTI_NOISE_BIOME_SOURCE_PARAMETER_LIST)
+                .getHolderOrThrow(MultiNoiseBiomeSourceParameterLists.OVERWORLD));
+        NoiseBasedChunkGenerator real = new NoiseBasedChunkGenerator(biomes, all.getHolderOrThrow(NoiseGeneratorSettings.OVERWORLD));
+        TerrainCheck.Reference sampled = TerrainCheck.reference(-64, 320, false, real,
+                RandomState.create(overworld, registries.lookupOrThrow(Registries.NOISE), SEED), LevelHeightAccessor.create(-64, 384), SEED);
+        FriendlyByteBuf buffer = new FriendlyByteBuf(Unpooled.buffer());
+        TerrainCheck.Reference.STREAM_CODEC.encode(buffer, sampled);
+        TerrainCheck.Reference received = TerrainCheck.Reference.STREAM_CODEC.decode(buffer);
+        helper.assertTrue(received.equals(sampled) && !buffer.isReadable(), "samples survive the network");
+
+        LevelGenInfo info = LevelGenInfo.describe(Level.OVERWORLD, all.getHolderOrThrow(NoiseGeneratorSettings.OVERWORLD), biomes,
+                registries).orElseThrow();
+        LevelGenInfo.Resolved resolved = new LevelGenInfo(info.dimension(), info.settings(), info.biomeSource(),
+                info.fingerprint() + 1).resolve(WorldgenLoader.get());
+        helper.assertTrue(resolved != null && !resolved.same(), "other settings are noticed");
+        SurfaceSampler ours = new SurfaceSampler(WorldgenLoader.get(), resolved.settings().value(), resolved.biomeSource(), SEED);
+        TerrainCheck.Result same = TerrainCheck.compare(ours, null, received, SEED);
+        helper.assertTrue(same.passed(), "the same land is accepted: " + same);
+        SurfaceSampler amplified = new SurfaceSampler(registries, all.getOrThrow(NoiseGeneratorSettings.AMPLIFIED), biomes, SEED);
+        helper.assertFalse(TerrainCheck.compare(amplified, null, received, SEED).passed(), "other land is refused");
+        helper.succeed();
+    }
+
     @GameTest(template = "empty", timeoutTicks = 2400)
     public static void sharedColumnCachesKeepTheBiomes(GameTestHelper helper) {
         RegistryAccess registries = helper.getLevel().registryAccess();

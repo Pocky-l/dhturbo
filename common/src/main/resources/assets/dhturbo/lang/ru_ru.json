@@ -30,6 +30,8 @@
   "dhturbo.message.no_distant_horizons": "Distant Horizons не установлен",
   "dhturbo.configuration.share_worldgen": "Делиться генерацией мира",
   "dhturbo.configuration.share_worldgen.tooltip": "Сервер без Distant Horizons: отправлять игрокам с этим модом сид и настройки генерации, чтобы их клиент сам генерировал дальний ландшафт. Выключите, если игрокам нельзя знать сид.",
+  "dhturbo.configuration.trust_server_terrain": "Доверять рельефу сервера",
+  "dhturbo.configuration.trust_server_terrain.tooltip": "Клиент: генерировать, даже если по логу рельеф сервера не совпадает с вашим. Только если вы знаете, что он совпадает.",
   "dhturbo.configuration.real_chunks_nearby": "Настоящие чанки рядом",
   "dhturbo.configuration.real_chunks_nearby.tooltip": "Следовать плану генератора Distant Horizons, а не переключать его на «только поверхность»: при плане по умолчанию детальный рельеф рядом сначала быстро рисуется этим модом, затем заменяется настоящей генерацией чанков (медленнее, больше нагрузка на процессор). Выкл.: всё остаётся быстрым.",
   "dhturbo.configuration.structures": "Структуры",

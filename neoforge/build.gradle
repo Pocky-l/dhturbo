@@ -60,6 +60,9 @@ neoForge {
             systemProperty 'dhturbo.compare.horizon', providers.gradleProperty('compareHorizon').getOrElse('0')
             systemProperty 'dhturbo.compare.horizonRate', providers.gradleProperty('compareHorizonRate').getOrElse('0')
             systemProperty 'dhturbo.compare.prefetch', providers.gradleProperty('comparePrefetch').getOrElse('false')
+            // -PcompareGolden=<tiles>: instead of comparing, fingerprint and cost of the same tiles per detail level.
+            systemProperty 'dhturbo.compare.golden', providers.gradleProperty('compareGolden').getOrElse('0')
+            systemProperty 'dhturbo.compare.goldenLevels', providers.gradleProperty('compareGoldenLevels').getOrElse('overworld,the_nether,the_end')
             // -PcompareJvmArgs="...": extra JVM arguments, e.g. a flight recording for profiling.
             providers.gradleProperty('compareJvmArgs').getOrElse('').split(' ').findAll { it }.each { jvmArgument it }
         }
@@ -159,7 +162,7 @@ var prepareCompareServer = tasks.register('prepareCompareServer') {
         dir.mkdirs()
         new File(dir, 'eula.txt').text = 'eula=true' + System.lineSeparator()
         new File(dir, 'server.properties').text = [
-                'level-seed=20261009', 'online-mode=false', 'max-tick-time=-1', 'spawn-protection=0',
+                'level-seed=20261009', 'online-mode=false', 'server-port=0', 'max-tick-time=-1', 'spawn-protection=0',
                 'view-distance=4', 'simulation-distance=4', 'level-name=' + levelName
         ].join(System.lineSeparator()) + System.lineSeparator()
     }

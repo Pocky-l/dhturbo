@@ -9,6 +9,7 @@ import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 
 import com.pockyl.dhturbo.Config;
 import com.pockyl.dhturbo.DhTurbo;
+import com.pockyl.dhturbo.network.TerrainSamplesPayload;
 import com.pockyl.dhturbo.network.WorldgenInfoPayload;
 import com.pockyl.dhturbo.network.WorldgenSharing;
 
@@ -26,7 +27,10 @@ public final class DhTurboNeoForge {
     }
 
     private static void registerPayloads(RegisterPayloadHandlersEvent event) {
-        event.registrar("1").optional().playToClient(WorldgenInfoPayload.TYPE, WorldgenInfoPayload.STREAM_CODEC,
-                (payload, context) -> WorldgenSharing.received(payload));
+        event.registrar("1").optional()
+                .playToClient(TerrainSamplesPayload.TYPE, TerrainSamplesPayload.STREAM_CODEC,
+                        (payload, context) -> WorldgenSharing.received(payload))
+                .playToClient(WorldgenInfoPayload.TYPE, WorldgenInfoPayload.STREAM_CODEC,
+                        (payload, context) -> WorldgenSharing.received(payload));
     }
 }

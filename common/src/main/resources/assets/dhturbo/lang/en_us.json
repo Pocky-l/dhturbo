@@ -30,6 +30,8 @@
   "dhturbo.message.no_distant_horizons": "Distant Horizons is not installed",
   "dhturbo.configuration.share_worldgen": "Share World Generation",
   "dhturbo.configuration.share_worldgen.tooltip": "Server without Distant Horizons: send players with this mod the seed and generation settings, so their client generates distant terrain. Turn off if players must not know the seed.",
+  "dhturbo.configuration.trust_server_terrain": "Trust Server Terrain",
+  "dhturbo.configuration.trust_server_terrain.tooltip": "Client: generate even if the log says the server's terrain does not match yours. Only if you know it does.",
   "dhturbo.configuration.real_chunks_nearby": "Real Chunks Nearby",
   "dhturbo.configuration.real_chunks_nearby.tooltip": "Follow the Distant Horizons generator plan instead of switching it to 'surface only': with its default plan, detailed terrain near you is drawn fast first, then replaced by real chunk generation (slower, uses more CPU). Off: everything stays fast.",
   "dhturbo.configuration.structures": "Structures",

@@ -5,7 +5,7 @@ block runs from the bottom of the world to the top. This mod registers such a ge
 (`IDhApiWorldGenerator`, return type `API_DATA_SOURCES`) and fills the tiles without generating a single chunk. This
 page explains how, and how to check the result yourself.
 
-All source files named here are in `src/main/java/com/pockyl/dhturbo/`.
+All source files named here are in `common/src/main/java/com/pockyl/dhturbo/`.
 
 ## 1. Terrain height without chunks (`surface/SurfaceSampler`, `surface/SurfaceTile`)
 
