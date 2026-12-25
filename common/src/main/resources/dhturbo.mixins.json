@@ -7,6 +7,7 @@
   "mixins": [
     "CappedProcessorMixin",
     "CountOnEveryLayerPlacementAccessor",
+    "DhLightingEngineMixin",
     "FullDataSourceProviderV2LevelMixin",
     "FullDataSourceV2Mixin",
     "HeightmapPlacementAccessor",
@@ -27,6 +28,7 @@
     "LodQuadTreeRequestMixin",
     "LodQuadTreeRequestV341Mixin",
     "LodRenderSectionMixin",
+    "MinecraftMixin",
     "QuadTreeTickNodeHolderMixin",
     "DhClientLevelMixin",
     "AbstractLodRequestStateMixin",

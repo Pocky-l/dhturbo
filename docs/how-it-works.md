@@ -215,7 +215,7 @@ generator threads), 64 chunks around 0 0 (16 384 chunks, full detail), seed 2026
 Medians of six runs alternating with the old version, on a machine doing other work too; single runs vary by 20%. The
 Distant Horizons rows are the two runs we have, the faster one from 2026-10-16.
 
-Switch the mod off (`enabled = false`) and set Distant Horizons' `generatorPlan` for the other rows. Full detail is
+Switch the mod off (`generator = "DISTANT_HORIZONS"`) and set Distant Horizons' `generatorPlan` for the other rows. Full detail is
 the costliest part of the horizon; farther out the mod samples fewer columns, while the default plan still generates
 every chunk.
 

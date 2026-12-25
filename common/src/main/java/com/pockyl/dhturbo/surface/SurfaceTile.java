@@ -3,6 +3,8 @@ package com.pockyl.dhturbo.surface;
 import net.minecraft.core.Holder;
 import net.minecraft.world.level.biome.Biome;
 
+import com.pockyl.dhturbo.dh.WorkerPool;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ForkJoinTask;
@@ -162,9 +164,9 @@ public final class SurfaceTile {
         return tile;
     }
 
-    /** Runs the tasks in parallel when called from a fork-join worker, otherwise one after another. */
+    /** Runs the tasks in parallel when called from a fork-join worker that may take others, otherwise one after another. */
     static void run(List<Runnable> tasks) {
-        if (!ForkJoinTask.inForkJoinPool()) {
+        if (!ForkJoinTask.inForkJoinPool() || !WorkerPool.split()) {
             tasks.forEach(Runnable::run);
             return;
         }

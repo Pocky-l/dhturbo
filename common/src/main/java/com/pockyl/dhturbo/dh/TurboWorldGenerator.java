@@ -225,7 +225,7 @@ final class TurboWorldGenerator implements IDhApiWorldGenerator {
                 fastDetailTiles.add(sectionPos);
             }
             resultConsumer.accept(dataSource);
-        }, WorkerPool.get());
+        }, WorkerPool.tiles());
     }
 
     /**

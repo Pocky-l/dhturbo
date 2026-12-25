@@ -31,6 +31,7 @@ import net.minecraft.world.level.levelgen.WorldGenerationContext;
 import net.minecraft.world.level.levelgen.blending.Blender;
 
 import com.pockyl.dhturbo.DhTurbo;
+import com.pockyl.dhturbo.dh.GameLoad;
 import com.pockyl.dhturbo.surface.BuildProfile.Stage;
 import com.pockyl.dhturbo.world.version.WorldgenApi;
 
@@ -56,7 +57,7 @@ import java.util.function.UnaryOperator;
  * Decorating a chunk needs its neighbours up to the carver step, so chunks are generated in batches of
  * {@value #BATCH} x {@value #BATCH} that share that border: {@code ((B + 4) / B)^2} proto chunks per chunk.
  */
-public final class ExactChunks {
+public final class ExactChunks implements GameLoad.Keeper {
     /** Chunks per side of a batch: 8 costs 2.25 proto chunks per chunk, 4 would cost 4. */
     public static final int BATCH = 8;
     /** Proto chunks around a batch: its features reach one chunk out, and those centres need their neighbours. */
@@ -109,6 +110,14 @@ public final class ExactChunks {
         NoiseSettings noise = generator.generatorSettings().value().noiseSettings().clampToHeightAccessor(level);
         this.minCellY = Mth.floorDiv(noise.minY(), noise.getCellHeight());
         this.cellCountY = Mth.floorDiv(noise.height(), noise.getCellHeight());
+        GameLoad.keeps(this);
+    }
+
+    /** The chunks around finished batches only save time. */
+    @Override
+    public void dropKept() {
+        stubs.invalidateAll();
+        batches.invalidateAll();
     }
 
     /**

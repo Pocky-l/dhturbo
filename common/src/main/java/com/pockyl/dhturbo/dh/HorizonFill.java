@@ -60,7 +60,7 @@ public final class HorizonFill {
 
     /** Whether a tree of this dimension should start coarse. */
     public static boolean applies(String dimensionName) {
-        return Config.ENABLED.get() && GENERATED.contains(dimensionName)
+        return Config.turbo() && GENERATED.contains(dimensionName)
                 && !Config.EXCLUDED_DIMENSIONS.get().contains(dimensionName);
     }
 

@@ -59,7 +59,7 @@ public final class ClientGeneration {
     /** The tile writer for the level, or null while it is being built or when the level cannot be generated here. */
     @Nullable
     public static LodTileWriter writer(DhClientLevel level) {
-        if (!Config.ENABLED.get() || !ReceivedWorldgen.present() || !DhIntegration.generationWanted()
+        if (!Config.turbo() || !ReceivedWorldgen.present() || !DhIntegration.generationWanted()
                 || ((ClientLevelState) level).dhturbo$serverSendsLods()
                 || !(level.levelWrapper.getWrappedMcObject() instanceof ClientLevel clientLevel)) {
             return null;

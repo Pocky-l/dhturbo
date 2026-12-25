@@ -110,8 +110,8 @@ The mod adds no blocks or items.
 
 | Option | Default | Meaning |
 |---|---|---|
-| `enabled` | `true` | Generate distant terrain with this mod instead of the Distant Horizons generator |
-| `threads` | `0` | Worker threads, 0 = two thirds of the CPU cores (needs a restart) |
+| `generator` | `TURBO` | What generates distant terrain: `TURBO` this mod, `DISTANT_HORIZONS` its own generator, `NONE` nothing (you see only where you have been) |
+| `threads` | `0` | Worker threads. 0 = automatic: up to two thirds of the CPU cores, fewer while the game would stutter. Another number is used as it is (needs a restart) |
 | `exact_radius` | `16` | Chunks around you redrawn by the game's real generator while idle, singleplayer; a radius below your render distance does nothing; 0 = off |
 | `exact_radius_server` | `0` | The same on a dedicated server with Distant Horizons, around every player online; 0 = off |
 | `full_resolution` | `false` | Let caves shape columns up to 4 blocks wide everywhere; about twice the time, few columns change |

@@ -100,7 +100,7 @@ final class ExactRefiner implements AutoCloseable {
                     savedRead.clear();
                     saved.forget();
                 }
-                if (!Config.ENABLED.get() || !DhIntegration.generationWanted()) {
+                if (!Config.turbo() || !DhIntegration.generationWanted()) {
                     report(positions, null);
                 } else if (hold != null) {
                     report(positions, hold);
@@ -137,6 +137,11 @@ final class ExactRefiner implements AutoCloseable {
         }
         if (!idle()) {
             report(positions, "tiles first");
+            return;
+        }
+        if (GameLoad.memoryShort()) {
+            // A batch holds 144 chunks at once.
+            report(positions, "memory is short");
             return;
         }
         batch = nearestBatch(radius, positions, finished, this::fastTiles);
@@ -201,7 +206,7 @@ final class ExactRefiner implements AutoCloseable {
 
     /** Whether a batch holds chunks Distant Horizons does not have and the real generator may draw. */
     private boolean fastTiles(long batch) {
-        return anyChunk(batch, (x, z) -> !realData.test(x, z) && !saved.exists(x, z));
+        return anyChunk(batch, (x, z) -> !saved.exists(x, z) && !realData.test(x, z));
     }
 
     /** Whether a batch holds saved chunks Distant Horizons does not have yet. */

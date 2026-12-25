@@ -54,6 +54,7 @@ import net.minecraft.world.level.levelgen.structure.structures.OceanMonumentStru
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplateManager;
 
 import com.pockyl.dhturbo.DhTurbo;
+import com.pockyl.dhturbo.dh.GameLoad;
 import com.pockyl.dhturbo.platform.Platform;
 import com.pockyl.dhturbo.world.version.WorldgenApi;
 
@@ -82,7 +83,7 @@ import java.util.concurrent.atomic.LongAdder;
  * Only structures of the surface step are built; mineshafts, strongholds, ancient cities and other underground ones
  * cannot be seen from afar. Built structures are cached: neighbouring tiles and every detail level reuse them.
  */
-public final class RealStructures {
+public final class RealStructures implements GameLoad.Keeper {
     /** Widest columns that show structures: beyond that a village is a handful of columns. */
     public static final int MAX_SPACING = 16;
     /**
@@ -182,6 +183,14 @@ public final class RealStructures {
             int index = counts.merge(step, 1, Integer::sum) - 1;
             stepIndex.put(structure, index);
         });
+        GameLoad.keeps(this);
+    }
+
+    /** Built structures are made again when a tile needs them. */
+    @Override
+    public void dropKept() {
+        placed.invalidateAll();
+        placedCoarse.invalidateAll();
     }
 
     /**

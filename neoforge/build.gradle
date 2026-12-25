@@ -81,6 +81,8 @@ neoForge {
             systemProperty 'dhturbo.pregen.dimension', providers.gradleProperty('pregenDimension').getOrElse('minecraft:overworld')
             // -PpregenExact=true: afterwards checks the exact pass through Distant Horizons' own chunk path.
             systemProperty 'dhturbo.pregen.exact', providers.gradleProperty('pregenExact').getOrElse('false')
+            // -PpregenJvmArgs="...": extra JVM arguments, e.g. a flight recording for profiling.
+            providers.gradleProperty('pregenJvmArgs').getOrElse('').split(' ').findAll { it }.each { jvmArgument it }
         }
 
         gameTestServer {

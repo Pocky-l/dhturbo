@@ -181,7 +181,7 @@ public final class ClientTurboQueue implements IFullDataSourceRetrievalQueue {
             TurboActivity.finished(start);
             generated.incrementAndGet();
             return DataSourceRetrievalResult.CreateSuccess(pos, dataSource);
-        }, WorkerPool.get());
+        }, WorkerPool.tiles());
     }
 
     @Override

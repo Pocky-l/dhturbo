@@ -59,9 +59,13 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
 import com.pockyl.dhturbo.Config;
 import com.pockyl.dhturbo.DhTurbo;
+import com.pockyl.dhturbo.OldConfig;
 import com.pockyl.dhturbo.bench.SurfaceBenchmark;
 import com.pockyl.dhturbo.dh.ExactGate;
+import com.pockyl.dhturbo.dh.HeapPressure;
 import com.pockyl.dhturbo.dh.HorizonFill;
+import com.pockyl.dhturbo.dh.LoadGovernor;
+import com.pockyl.dhturbo.dh.TileGate;
 import com.pockyl.dhturbo.dh.TurboActivity;
 import com.pockyl.dhturbo.network.WorldgenSharing;
 import com.pockyl.dhturbo.surface.BiomeLook;
@@ -98,8 +102,12 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Random;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ForkJoinPool;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.LockSupport;
+import java.util.function.IntToDoubleFunction;
 import java.util.function.UnaryOperator;
 import java.util.stream.Stream;
 
@@ -1414,5 +1422,103 @@ public final class ModGameTests {
             positions = positions.flatMap(pos -> modifier.getPositions(context, random, pos));
         }
         positions.forEach(pos -> feature.feature().value().place(context.getLevel(), context.generator(), random, pos));
+    }
+
+    // --- The generator's share of the PC ---
+
+    /** Runs a governor on a PC whose frames take this long with so many workers; returns the average limit of the end. */
+    private static double governed(LoadGovernor governor, IntToDoubleFunction frameMillis, int periods) {
+        LoadGovernor.Signal frame = governor.signal(22);
+        double sum = 0;
+        for (int i = 0; i < periods; i++) {
+            frame.measured(frameMillis.applyAsDouble(governor.limit()));
+            governor.update();
+            sum += i >= periods / 2 ? governor.limit() : 0;
+        }
+        return sum / (periods - periods / 2);
+    }
+
+    @GameTest(template = "empty")
+    public static void generatorSharesThePc(GameTestHelper helper) {
+        double fast = governed(new LoadGovernor(8), workers -> 7 + workers, 200);
+        helper.assertTrue(fast == 8, "Good frames, but only " + fast + " of 8 workers");
+        // 20 ms alone, 60 ms with all workers: a quarter more than alone is what the generator may cost.
+        double weak = governed(new LoadGovernor(8), workers -> 20 + 5 * workers, 200);
+        helper.assertTrue(weak < 4.5, "Frames suffer from the workers, but " + weak + " of 8 run");
+        double small = governed(new LoadGovernor(2), workers -> workers == 1 ? 25 : 50, 200);
+        helper.assertTrue(small >= 1 && small < 1.3, "Of 2 workers the second doubles the frame time, but " + small + " run");
+        double slowCard = governed(new LoadGovernor(8), workers -> 50, 200);
+        helper.assertTrue(slowCard > 6.5, "Frames are slow without the workers too, but only " + slowCard + " of 8 run");
+        double hitches = governed(new LoadGovernor(8), new IntToDoubleFunction() {
+            private int period;
+
+            @Override
+            public double applyAsDouble(int workers) {
+                return ++period % 5 == 0 ? 120 : 10;
+            }
+        }, 200);
+        helper.assertTrue(hitches == 8, "Single hitches held the workers back to " + hitches);
+        LoadGovernor governor = new LoadGovernor(8);
+        governed(governor, workers -> 20 + 10 * workers, 20);
+        governor.release();
+        helper.assertTrue(governor.limit() == 8, "Nobody is watching, but " + governor.limit() + " of 8 run");
+        helper.succeed();
+    }
+
+    @GameTest(template = "empty")
+    public static void shortMemoryIsNoticed(GameTestHelper helper) {
+        HeapPressure heap = new HeapPressure();
+        long second = 1_000_000_000L;
+        helper.assertTrue(heap.update(0.5, 0.02, second) == HeapPressure.Level.NONE, "Half a heap is plenty");
+        helper.assertTrue(heap.update(0.95, 0.02, 2 * second) == HeapPressure.Level.CRITICAL, "The heap is full");
+        helper.assertTrue(heap.update(0.7, 0, 3 * second) == HeapPressure.Level.CRITICAL, "One good collection ended it");
+        helper.assertTrue(heap.update(0.7, 0, 9 * second) == HeapPressure.Level.NONE, "It never ended");
+        helper.assertTrue(heap.update(0.5, 0.2, 10 * second) == HeapPressure.Level.TIGHT, "Collecting takes long");
+        helper.succeed();
+    }
+
+    @GameTest(template = "empty", timeoutTicks = 400)
+    public static void tileGateRunsEverything(GameTestHelper helper) {
+        ForkJoinPool pool = new ForkJoinPool(4);
+        AtomicInteger limit = new AtomicInteger(4);
+        AtomicInteger running = new AtomicInteger();
+        AtomicInteger over = new AtomicInteger();
+        CountDownLatch done = new CountDownLatch(300);
+        TileGate gate = new TileGate(pool, limit::get);
+        for (int i = 0; i < 300; i++) {
+            int tile = i;
+            gate.execute(() -> {
+                if (tile == 50) {
+                    limit.set(1);
+                } else if (tile == 200) {
+                    limit.set(3);
+                }
+                over.accumulateAndGet(running.incrementAndGet(), Math::max);
+                LockSupport.parkNanos(200_000);
+                running.decrementAndGet();
+                done.countDown();
+                if (tile % 40 == 0) {
+                    throw new IllegalStateException("a broken tile");
+                }
+            });
+        }
+        try {
+            helper.assertTrue(done.await(10, TimeUnit.SECONDS), done.getCount() + " tiles never ran");
+        } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+        } finally {
+            pool.shutdown();
+        }
+        helper.assertTrue(over.get() <= 4, over.get() + " tiles at once");
+        helper.succeed();
+    }
+
+    @GameTest(template = "empty")
+    public static void oldSwitchKeepsItsMeaning(GameTestHelper helper) {
+        helper.assertTrue(OldConfig.generator(List.of("#Generate distant terrain", "enabled = false", "threads = 0"))
+                == Config.Generator.DISTANT_HORIZONS, "Switched off before, on after the update");
+        helper.assertTrue(OldConfig.generator(List.of("enabled = true")) == Config.Generator.TURBO, "Switched on before");
+        helper.assertTrue(OldConfig.generator(List.of("generator = \"NONE\"")) == Config.Generator.TURBO, "No old switch");
+        helper.succeed();
     }
 }

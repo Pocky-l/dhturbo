@@ -91,8 +91,9 @@ public final class TurboActivity {
 
     /** The F3 line. Called from the render thread only. */
     public static String debugLine() {
-        if (!Config.ENABLED.get()) {
-            return "DH Turbo: off, Distant Horizons generates";
+        if (!Config.turbo()) {
+            return Config.GENERATOR.get() == Config.Generator.NONE ? "DH Turbo: nothing is generated"
+                    : "DH Turbo: off, Distant Horizons generates";
         }
         long done = DONE.sum();
         int running = Math.max(0, RUNNING.get());
@@ -128,8 +129,8 @@ public final class TurboActivity {
         }
         long failed = FAILED.sum();
         long prepared = StructurePrefetch.totalAreas();
-        return String.format(Locale.ROOT, "DH Turbo: %d tiles, %.0f/s, %.1f ms/tile, %d running, CPU %.1f cores%s%s%s",
-                done, rate, msPerTile, running, cores,
+        return String.format(Locale.ROOT, "DH Turbo: %d tiles, %.0f/s, %.1f ms/tile, %d running, CPU %.1f cores%s%s%s%s",
+                done, rate, msPerTile, running, cores, GameLoad.status(),
                 prepared > 0 ? ", structures ready in " + prepared + " areas" : "", failed > 0 ? ", " + failed + " failed" : "",
                 note);
     }

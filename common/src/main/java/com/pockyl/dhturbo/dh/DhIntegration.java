@@ -78,7 +78,7 @@ public final class DhIntegration {
      */
     public static int tilesInFlight(Object generator) {
         return generator instanceof TurboWorldGenerator turbo && turbo.drawsItself()
-                ? WorkerPool.get().getParallelism() * TILES_PER_WORKER : 0;
+                ? GameLoad.tilesInFlight(WorkerPool.get().getParallelism() * TILES_PER_WORKER) : 0;
     }
 
     /**
@@ -98,13 +98,13 @@ public final class DhIntegration {
 
     /** Whether DH Turbo generates; when off, its generators hand every request to DH's own generator. */
     public static boolean active() {
-        return Config.ENABLED.get();
+        return Config.turbo();
     }
 
     /** Switches generation between DH Turbo and DH's own generator, for new requests from now on. */
     public static void setActive(boolean active) {
-        Config.ENABLED.set(active);
-        Config.ENABLED.save();
+        Config.GENERATOR.set(active ? Config.Generator.TURBO : Config.Generator.DISTANT_HORIZONS);
+        Config.GENERATOR.save();
         applyPlan();
     }
 
@@ -117,17 +117,22 @@ public final class DhIntegration {
      * {@code real_chunks_nearby} hands that pass to DH's own generator. A client generating the distance itself (the
      * server shares its world generation) cannot generate chunks, so there the override always applies. A player who
      * set the plan to {@code DISABLED}, or to existing chunks only, wants nothing generated and keeps it.
+     * <p>
+     * With our generator set to {@code NONE} the override is {@code DISABLED}: otherwise DH's own generator would take
+     * over. Only where this game generates; a server's LODs are still downloaded.
      */
     public static void applyPlan() {
         IDhApiConfigValue<EDhApiGeneratorPlan> plan = DhApi.Delayed.configs.worldGenerator().GeneratorPlan();
         boolean surfaceOnly = active() && (!Config.REAL_CHUNKS_NEARBY.get() || ReceivedWorldgen.present())
                 && generationWanted();
+        boolean nothing = Config.GENERATOR.get() == Config.Generator.NONE && Platform.INSTANCE.currentServer() != null;
+        EDhApiGeneratorPlan wanted = nothing ? EDhApiGeneratorPlan.DISABLED : surfaceOnly ? EDhApiGeneratorPlan.SURFACE_ONLY : null;
         // The change listener also hears our own changes, so nothing happens when there is nothing to change.
-        if (plan.getApiValue() == (surfaceOnly ? EDhApiGeneratorPlan.SURFACE_ONLY : null)) {
+        if (plan.getApiValue() == wanted) {
             return;
         }
-        if (surfaceOnly) {
-            plan.setValue(EDhApiGeneratorPlan.SURFACE_ONLY, DhTurbo.MOD_ID);
+        if (wanted != null) {
+            plan.setValue(wanted, DhTurbo.MOD_ID);
         } else {
             plan.clearValue();
         }
@@ -229,6 +234,10 @@ public final class DhIntegration {
 
     private static void levelLoaded(IDhApiLevelWrapper levelWrapper) {
         followPlanChanges();
+        // Also for levels without a generator of ours, and to take the override back on a server.
+        if (!Config.turbo()) {
+            applyPlan();
+        }
         if (levelWrapper.getLevelType() != EDhApiLevelType.SERVER_LEVEL) {
             return;
         }
