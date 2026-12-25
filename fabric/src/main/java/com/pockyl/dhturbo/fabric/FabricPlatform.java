@@ -6,6 +6,7 @@ import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.registry.DynamicRegistries;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import net.fabricmc.fabric.impl.biome.MultiNoiseSamplerHooks;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.RegistryDataLoader;
@@ -13,6 +14,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.packs.repository.PackRepository;
 import net.minecraft.server.packs.repository.ServerPacksSource;
+import net.minecraft.world.level.biome.Climate;
 import net.minecraft.world.level.levelgen.structure.StructurePiece;
 import net.minecraft.world.level.validation.DirectoryValidator;
 
@@ -70,6 +72,19 @@ public final class FabricPlatform implements Platform {
     @Override
     public PieceBeard pieceBeard(StructurePiece piece) {
         return null;
+    }
+
+    /** Fabric API picks the End's biomes with a noise of its own, seeded through the sampler; without the seed it throws. */
+    @Override
+    public void copyClimateSeed(Climate.Sampler world, Climate.Sampler ours) {
+        try {
+            if ((Object) world instanceof MultiNoiseSamplerHooks from && (Object) ours instanceof MultiNoiseSamplerHooks to) {
+                to.fabric_setSeed(from.fabric_getSeed());
+            }
+        } catch (RuntimeException | LinkageError e) {
+            // Not API: another version may do it differently, and most worlds never ask.
+            DhTurbo.LOGGER.debug("No seed for Fabric API's biomes in the End", e);
+        }
     }
 
     @Override

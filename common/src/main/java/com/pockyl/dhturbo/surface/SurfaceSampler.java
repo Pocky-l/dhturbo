@@ -19,6 +19,7 @@ import net.minecraft.world.level.levelgen.RandomState;
 
 import com.pockyl.dhturbo.DhTurbo;
 import com.pockyl.dhturbo.compat.C2me;
+import com.pockyl.dhturbo.platform.Platform;
 import com.pockyl.dhturbo.surface.noise.BiomeIndex;
 import com.pockyl.dhturbo.surface.noise.BiomeLookup;
 import com.pockyl.dhturbo.surface.noise.DensityCompiler;
@@ -119,7 +120,8 @@ public final class SurfaceSampler {
         DensityCompiler compiler = new DensityCompiler();
         boolean compile = compiles(densities, compiler);
         BiomeIndex<Holder<Biome>> index = biomeIndex(densities, compiler, compile);
-        this.noises = ThreadLocal.withInitial(() -> new Noises(densities, compiler, compile, biomeSource, index));
+        this.noises = ThreadLocal.withInitial(() -> new Noises(densities, compiler, compile, biomeSource, index,
+                randomState.sampler()));
         DensityCompiler.Around finalDensity = noises.get().finalDensity;
         this.interpolates = finalDensity != null;
         this.interpolatedSign = finalDensity != null && finalDensity.keepsSign();
@@ -131,8 +133,8 @@ public final class SurfaceSampler {
      */
     private boolean compiles(Functions functions, DensityCompiler compiler) {
         try {
-            Noises compiled = new Noises(functions, compiler, true, biomeSource, null);
-            Noises original = new Noises(functions, compiler, false, biomeSource, null);
+            Noises compiled = new Noises(functions, compiler, true, biomeSource, null, randomState.sampler());
+            Noises original = new Noises(functions, compiler, false, biomeSource, null, randomState.sampler());
             Random random = new Random(2);
             for (int i = 0; i < CHECKED_COLUMNS; i++) {
                 int reach = i % 4 == 0 ? 20_000_000 : 30_000;
@@ -158,8 +160,8 @@ public final class SurfaceSampler {
     private BiomeIndex<Holder<Biome>> biomeIndex(Functions functions, DensityCompiler compiler, boolean compile) {
         try {
             BiomeIndex<Holder<Biome>> index = BiomeLookup.index(biomeSource);
-            return index != null && new Noises(functions, compiler, compile, biomeSource, index).biomes
-                    .matchesSource(minY, maxY - minY) ? index : null;
+            return index != null && new Noises(functions, compiler, compile, biomeSource, index, randomState.sampler())
+                    .biomes.matchesSource(minY, maxY - minY) ? index : null;
         } catch (RuntimeException | LinkageError e) {
             DhTurbo.LOGGER.warn("The biome source's index cannot be read, asking the source itself", e);
             return null;
@@ -332,7 +334,7 @@ public final class SurfaceSampler {
         final BiomeLookup biomes;
 
         Noises(Functions functions, DensityCompiler compiler, boolean compile, BiomeSource source,
-               @Nullable BiomeIndex<Holder<Biome>> index) {
+               @Nullable BiomeIndex<Holder<Biome>> index, Climate.Sampler world) {
             DensityCompiler.Session session = compiler.session();
             ColumnCachingVisitor visitor = new ColumnCachingVisitor();
             UnaryOperator<DensityFunction> cached = function -> function.mapAll(visitor);
@@ -351,8 +353,10 @@ public final class SurfaceSampler {
                 climate[i] = compile ? session.compileForColumns(parameters[i]) : node.apply(parameters[i]);
                 parameters[i] = session.asFunction(climate[i], parameters[i]);
             }
-            this.biomes = new BiomeLookup(source, climate, new Climate.Sampler(parameters[0], parameters[1],
-                    parameters[2], parameters[3], parameters[4], parameters[5], List.of()), index);
+            Climate.Sampler sampler = new Climate.Sampler(parameters[0], parameters[1], parameters[2], parameters[3],
+                    parameters[4], parameters[5], List.of());
+            Platform.INSTANCE.copyClimateSeed(world, sampler);
+            this.biomes = new BiomeLookup(source, climate, sampler, index);
         }
 
         boolean agrees(Noises other, int x, int y, int z) {

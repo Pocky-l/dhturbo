@@ -123,6 +123,7 @@ The mod adds no blocks or items.
 | `ground_cover` | `true` | Grass and flowers: the game's own near you, per biome farther away |
 | `soft_plant_colors` | `true` | Client: blend plant colours into the ground under them instead of painting the whole block (all LODs, also from real chunks) |
 | `excluded_dimensions` | `[]` | Dimensions left to the Distant Horizons generator, by id, e.g. `["minecraft:the_end"]`. It draws its rough surface there; for real chunks turn on `real_chunks_nearby` too |
+| `trust_server_terrain` | `false` | Client: on a server that shares its seed, generate distant terrain even when the terrain of your game differs from the server's; it may then look different from the real one |
 | `share_worldgen` | `true` | Server without Distant Horizons: send players with this mod the world seed and terrain settings, so they generate distant terrain themselves; turn off if players must not know the seed |
 
 By default the mod switches the Distant Horizons generator plan to "surface only" at runtime, so Distant Horizons

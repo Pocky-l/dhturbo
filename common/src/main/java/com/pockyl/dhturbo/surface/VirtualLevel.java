@@ -168,6 +168,10 @@ final class VirtualLevel {
         random = RandomSource.create(seed ^ salt);
     }
 
+    Placements placements() {
+        return placements;
+    }
+
     /** The placed blocks. */
     PlacedBlocks placed() {
         return placed;

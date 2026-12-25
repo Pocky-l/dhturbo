@@ -105,6 +105,15 @@ every section to the running level's points of interest and light engine, so blo
 
 ## 7. Speed
 
+- **Flat copies of the game's worldgen** (`surface/noise`, `surface/SurfaceProgram`, `surface/JigsawAssembler`,
+  `surface/Placements`). The game describes terrain, surface and villages as trees of small objects, walked for every
+  block. They are translated once into flat tables and programs that give the same answers: shared parts are computed
+  once, noise stops as soon as the sign of the density is certain, a surface rule answers for a whole stretch of blocks.
+  Noise, biomes and surface rules are compared with the game's own on samples when a world loads; on any difference, say
+  because a mod changed them, the game's objects are used instead.
+- **Sharing the PC** (`dh/LoadGovernor`). With automatic threads the mod watches frame and tick times while it works. When
+  they get bad its workers step back behind the game's threads, then fewer of them run, and all return when that does not
+  help. It also holds fewer tiles at once when memory runs short.
 - One tile is split over every worker thread (fork-join), so a single request uses the whole CPU.
 - Structures, the most expensive part, are built once and cached.
 - **Prepared ahead** (`surface/StructurePrefetch`). Distant Horizons asks for tiles at its own pace (saving and
@@ -207,12 +216,15 @@ generator threads), 64 chunks around 0 0 (16 384 chunks, full detail), seed 2026
 
 | Generator | Time | Chunks per second | CPU time |
 |---|---|---|---|
-| This mod | 18 s | about 900 | 146 s |
+| This mod 1.7.0 | 6 s | about 2700 | 60 s |
+| This mod 1.6.8 | 16 s | about 1000 | 138 s |
+| This mod 1.6.0 | 18 s | about 900 | 146 s |
 | This mod 1.5.0 | 33 s | about 500 | 224 s |
 | Distant Horizons, default plan (real chunks) | 131 to 214 s | 77 to 125 | 821 to 1081 s |
 | Distant Horizons, `SURFACE_ONLY` (rough surface) | 164 to 197 s | 83 to 100 | 989 to 1137 s |
 
-Medians of six runs alternating with the old version, on a machine doing other work too; single runs vary by 20%. The
+1.7.0 and 1.6.8: medians of three runs each in turns, Distant Horizons 3.4.1. The others: medians of six runs in turns on a
+machine doing other work too; single runs vary by 20%. The
 Distant Horizons rows are the two runs we have, the faster one from 2026-10-16.
 
 Switch the mod off (`generator = "DISTANT_HORIZONS"`) and set Distant Horizons' `generatorPlan` for the other rows. Full detail is
@@ -226,7 +238,7 @@ Filling the horizon around a player, without Distant Horizons (the generator alo
 ```
 
 fills the horizon around three fresh spawns the way Distant Horizons asks for it: tiles of 64 columns, finer near the
-player, nearest first, as many in flight as Distant Horizons allows. 6 worker threads in 1.5.0, 8 in this version, 4096
+player, nearest first, as many in flight as Distant Horizons allows. 6 worker threads in 1.5.0, 8 since 1.6.0, 4096
 blocks around the player:
 
 | | Horizon filled |
@@ -234,7 +246,8 @@ blocks around the player:
 | Terrain only (`structures = false`), 1.3.0 | 4.1-6.0 s |
 | With structures, first version | 12.9-15.2 s |
 | With structures, 1.5.0 | 7.4-9.6 s |
-| With structures, more trees and exact heights, this version | 5.1-8.7 s |
+| With structures, more trees and exact heights, 1.6.8 | 4.7-6.7 s |
+| 1.7.0 | 1.7-3.5 s |
 
 At Distant Horizons' pace in game (20 tiles a second here), the idle time prepares the structures ahead. Time per tile
 1-2 km out (detail 3): p95 310-710 ms without, 40-45 ms with it.

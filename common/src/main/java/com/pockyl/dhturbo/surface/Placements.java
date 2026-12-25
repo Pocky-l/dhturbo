@@ -44,12 +44,24 @@ final class Placements {
         this.level = level;
     }
 
-    boolean place(PlacedFeature feature, PlacementContext context, RandomSource random, BlockPos pos) {
-        return place(feature, feature.placement(), 0, context, random, pos);
+    /** What happens at a position that passed all modifiers. */
+    @FunctionalInterface
+    interface Placer {
+        /** @return whether something was placed */
+        boolean at(BlockPos pos);
     }
 
-    private boolean place(PlacedFeature feature, List<PlacementModifier> modifiers, int from, PlacementContext context,
-                          RandomSource random, BlockPos start) {
+    boolean place(PlacedFeature feature, PlacementContext context, RandomSource random, BlockPos pos) {
+        return place(feature, context, random, pos,
+                each -> feature.feature().value().place(context.getLevel(), context.generator(), random, each));
+    }
+
+    boolean place(PlacedFeature feature, PlacementContext context, RandomSource random, BlockPos pos, Placer placer) {
+        return place(feature.placement(), 0, context, random, pos, placer);
+    }
+
+    private boolean place(List<PlacementModifier> modifiers, int from, PlacementContext context, RandomSource random,
+                          BlockPos start, Placer placer) {
         BlockPos pos = start;
         for (int i = from; i < modifiers.size(); i++) {
             PlacementModifier modifier = modifiers.get(i);
@@ -77,23 +89,23 @@ final class Placements {
                 int count = repeating.dhturbo$count(random, pos);
                 boolean placed = false;
                 for (int n = 0; n < count; n++) {
-                    placed |= place(feature, modifiers, next, context, random, pos);
+                    placed |= place(modifiers, next, context, random, pos, placer);
                 }
                 return placed;
             } else if (type == CountOnEveryLayerPlacement.class && modifier instanceof CountOnEveryLayerPlacementAccessor layers) {
                 boolean placed = false;
                 for (BlockPos each : everyLayer(layers.dhturbo$count(), random, pos)) {
-                    placed |= place(feature, modifiers, next, context, random, each);
+                    placed |= place(modifiers, next, context, random, each, placer);
                 }
                 return placed;
             } else {
                 boolean[] placed = {false};
                 modifier.getPositions(context, random, pos)
-                        .forEach(each -> placed[0] |= place(feature, modifiers, next, context, random, each));
+                        .forEach(each -> placed[0] |= place(modifiers, next, context, random, each, placer));
                 return placed[0];
             }
         }
-        return feature.feature().value().place(context.getLevel(), context.generator(), random, pos);
+        return placer.at(pos);
     }
 
     /** Modifiers that hand on their position a number of times; a mod's own may do more than that. */

@@ -4,6 +4,19 @@ All notable changes to this mod are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.7.0] - Unreleased
+### Added
+- `generator` setting: this mod, the Distant Horizons generator, or no new distant terrain at all. It replaces `enabled`, and an old `enabled = false` is carried over (idea: Creeper531, [#12](https://github.com/Pocky-l/dhturbo/issues/12)).
+- `trust_server_terrain` setting: generate distant terrain on a server even when its terrain differs from your game's ([#17](https://github.com/Pocky-l/dhturbo/issues/17)).
+### Changed
+- Distant terrain is generated much faster in the Overworld, the Nether and the End, and takes far less processor time and memory.
+- With automatic `threads`, the generator steps back while frames, server ticks or memory suffer, so weaker PCs stay smoother while the view fills.
+- Distant villages and other structures come out the same every time a world is drawn.
+### Fixed
+- Servers with compatible mods no longer leave players without distant terrain because of small differences in settings (thanks to Savroo, [#17](https://github.com/Pocky-l/dhturbo/issues/17)).
+- On Fabric, the outer islands of the End get distant terrain. Until now it failed there.
+- The generator could freeze for good on ore-like features of some mods.
+
 ## [1.6.8] - 2026-12-20
 ### Fixed
 - With [Structure Essentials](https://www.curseforge.com/minecraft/mc-mods/structure-essentials), the log no longer fills with millions of warnings while distant terrain is drawn (thanks to ARL0CKE, [#16](https://github.com/Pocky-l/dhturbo/issues/16)).
