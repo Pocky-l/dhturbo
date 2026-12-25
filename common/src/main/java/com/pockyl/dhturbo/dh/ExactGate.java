@@ -62,6 +62,15 @@ public final class ExactGate {
         return false;
     }
 
+    /** Whether the game itself loads this chunk for the player, so that Distant Horizons gets the real one anyway. */
+    public static boolean inView(int chunkX, int chunkZ, int x, int z, int viewDistance) {
+        long dx = x - chunkX;
+        long dz = z - chunkZ;
+        // One less: the chunks at the rim are loaded without their features.
+        long reach = Math.max(0, viewDistance - 1);
+        return dx * dx + dz * dz <= reach * reach;
+    }
+
     /** Whether the nearest chunk of a batch lies within the radius of a player's chunk. */
     public static boolean reaches(int chunkX, int chunkZ, int batchX, int batchZ, int batchChunks, int radius) {
         long dx = Mth.clamp(chunkX, batchX * batchChunks, batchX * batchChunks + batchChunks - 1) - chunkX;

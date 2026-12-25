@@ -2,6 +2,7 @@ package com.pockyl.dhturbo.world.version;
 
 import it.unimi.dsi.fastutil.objects.ObjectList;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.Holder;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.server.level.ServerLevel;
@@ -9,11 +10,13 @@ import net.minecraft.server.level.WorldGenRegion;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.LevelAccessor;
 import net.minecraft.world.level.LevelHeightAccessor;
 import net.minecraft.world.level.StructureManager;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.BiomeGenerationSettings;
 import net.minecraft.world.level.biome.BiomeManager;
+import net.minecraft.world.level.biome.BiomeSource;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkAccess;
@@ -41,6 +44,8 @@ import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemp
 import net.minecraft.world.ticks.ProtoChunkTicks;
 
 import java.util.List;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 /**
  * What differs between Minecraft versions in world generation. Every line of the mod has this class with the same
@@ -55,6 +60,16 @@ public final class WorldgenApi {
 
     public static ProtoChunk protoChunk(ChunkPos pos, LevelHeightAccessor height, RegistryAccess registries) {
         return new ProtoChunk(pos, UpgradeData.EMPTY, height, containers(height, registries), null);
+    }
+
+    /** A chunk that only stands in for others: whoever asks for its blocks gets what {@code refusal} makes, thrown. */
+    public static ProtoChunk standInChunk(LevelHeightAccessor height, RegistryAccess registries, Supplier<RuntimeException> refusal) {
+        return new ProtoChunk(ChunkPos.ZERO, UpgradeData.EMPTY, height, containers(height, registries), null) {
+            @Override
+            public LevelChunkSection getSection(int index) {
+                throw refusal.get();
+            }
+        };
     }
 
     public static ProtoChunk protoChunk(ChunkPos pos, LevelChunkSection[] sections, LevelHeightAccessor height,
@@ -78,19 +93,32 @@ public final class WorldgenApi {
         return settings.getCarvers();
     }
 
+    /** What a block becomes when the one beside it is {@code other}. */
+    public static BlockState updateShape(BlockState state, Direction side, BlockState other, LevelAccessor level, BlockPos pos,
+                                         BlockPos beside) {
+        return state.updateShape(level, level, pos, side, beside, other, level.getRandom());
+    }
+
     /** The structures starting in a chunk, from the level's own generator state. */
     public static void createStarts(ChunkGenerator generator, ServerLevel level, ChunkAccess chunk) {
         generator.createStructures(level.registryAccess(), level.getChunkSource().getGeneratorState(),
                 level.structureManager(), chunk, level.getStructureManager(), level.dimension());
     }
 
+    /** {@code biomes}: the generator's, or what the structure is to see around it. */
     public static StructureStart start(Holder<Structure> holder, RegistryAccess registries, ChunkGenerator generator,
-                                       RandomState random, StructureTemplateManager templates, long seed, ChunkPos pos,
+                                       BiomeSource biomes, RandomState random, StructureTemplateManager templates, long seed, ChunkPos pos,
                                        LevelHeightAccessor height) {
-        Structure structure = holder.value();
+        return start(holder, registries, generator, biomes, random, templates, seed, pos, height, holder.value().biomes()::contains);
+    }
+
+    /** {@code fitting}: the biomes the structure may stand in, instead of its own. */
+    public static StructureStart start(Holder<Structure> holder, RegistryAccess registries, ChunkGenerator generator,
+                                       BiomeSource biomes, RandomState random, StructureTemplateManager templates, long seed, ChunkPos pos,
+                                       LevelHeightAccessor height, Predicate<Holder<Biome>> fitting) {
         // The level key only labels the game's profiler.
-        return structure.generate(holder, Level.OVERWORLD, registries, generator, generator.getBiomeSource(), random, templates,
-                seed, pos, 0, height, structure.biomes()::contains);
+        return holder.value().generate(holder, Level.OVERWORLD, registries, generator, biomes, random, templates, seed, pos, 0,
+                height, fitting);
     }
 
     /** Vanilla's beardifier answers only inside the box of what it holds, 24 blocks around it. */

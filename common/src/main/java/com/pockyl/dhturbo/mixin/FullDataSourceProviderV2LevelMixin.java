@@ -14,6 +14,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import com.pockyl.dhturbo.DhTurbo;
 import com.pockyl.dhturbo.dh.DhIntegration;
 import com.pockyl.dhturbo.dh.LevelMark;
+import com.pockyl.dhturbo.dh.ProviderLevel;
 
 /**
  * Marks every data source the provider loads with whether DH Turbo draws the provider's level, for
@@ -21,13 +22,18 @@ import com.pockyl.dhturbo.dh.LevelMark;
  * loaded here ({@code get}), also on a dedicated server.
  */
 @Mixin(value = FullDataSourceProviderV2.class, remap = false)
-abstract class FullDataSourceProviderV2LevelMixin {
+abstract class FullDataSourceProviderV2LevelMixin implements ProviderLevel {
     @Unique
     private static volatile boolean dhturbo$broken;
 
     @Shadow
     @Final
     protected IDhLevel level;
+
+    @Override
+    public IDhLevel dhturbo$level() {
+        return level;
+    }
 
     @Inject(method = "get(J)Lcom/seibel/distanthorizons/core/dataObjects/fullData/sources/FullDataSourceV2;",
             at = @At("RETURN"))

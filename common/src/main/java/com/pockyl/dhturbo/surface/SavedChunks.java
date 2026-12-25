@@ -50,6 +50,7 @@ public final class SavedChunks {
     private final ChunkTagReader tags;
     private final Long2ObjectMap<BitSet> present = new Long2ObjectOpenHashMap<>();
     private final AtomicBoolean reported = new AtomicBoolean();
+    private static final AtomicBoolean REGION_REPORTED = new AtomicBoolean();
 
     public SavedChunks(ServerLevel level) {
         this.level = level;
@@ -86,7 +87,9 @@ public final class SavedChunks {
         } catch (NoSuchFileException e) {
             // No chunks saved in this region.
         } catch (IOException e) {
-            DhTurbo.LOGGER.warn("Could not read the saved chunks of {}", regionFile, e);
+            if (REGION_REPORTED.compareAndSet(false, true)) {
+                DhTurbo.LOGGER.warn("Could not read the saved chunks of {}, further files are not reported", regionFile, e);
+            }
         }
         return chunks;
     }

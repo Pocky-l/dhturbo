@@ -17,12 +17,22 @@ import net.minecraft.world.level.levelgen.NoiseRouter;
 import net.minecraft.world.level.levelgen.NoiseSettings;
 import net.minecraft.world.level.levelgen.RandomState;
 
+import com.pockyl.dhturbo.DhTurbo;
 import com.pockyl.dhturbo.compat.C2me;
+import com.pockyl.dhturbo.platform.Platform;
+import com.pockyl.dhturbo.surface.noise.BiomeIndex;
+import com.pockyl.dhturbo.surface.noise.BiomeLookup;
+import com.pockyl.dhturbo.surface.noise.DensityCompiler;
+import com.pockyl.dhturbo.surface.noise.Node;
 import com.pockyl.dhturbo.world.version.WorldgenApi;
+
+import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
+import java.util.function.Function;
+import java.util.function.UnaryOperator;
 
 /**
  * Finds the terrain surface of a noise-based world without generating chunks.
@@ -31,7 +41,8 @@ import java.util.Random;
  * <ul>
  *     <li>the density is sampled only on vanilla's cell corners (every {@code cellHeight} blocks) and the surface is
  *     found by linear interpolation between them, which is exactly how vanilla interpolates terrain;</li>
- *     <li>2D parts of the density are cached per column ({@link ColumnCachingVisitor});</li>
+ *     <li>the density is compiled ({@link DensityCompiler}): 2D parts are computed once per column, shared parts once per
+ *     point, and the search only bounds the density where its sign is all that matters;</li>
  *     <li>caves are removed ({@link CaveStripper}) and the search starts at the height of the previous column, so a
  *     typical column needs two or three probes.</li>
  * </ul>
@@ -42,23 +53,20 @@ import java.util.Random;
  * When a world's final density is not a sign-keeping function of a single interpolated value (checked on sample
  * points), the final density is used.
  * <p>
- * Thread-safe: every thread gets its own copy of the cached density function.
+ * Thread-safe: every thread gets its own copy of the compiled density functions.
  */
 public final class SurfaceSampler {
+    /** Sample points on which the compiled noise must agree with the world's own functions. */
+    private static final int CHECKED_COLUMNS = 96;
+    private static final int CHECKED_HEIGHTS = 4;
+
     private final NoiseBinder binder;
     private final RandomState randomState;
     private final BiomeSource biomeSource;
-    private final ThreadLocal<ColumnNoises> noises;
-    /**
-     * The same value with caves, as vanilla interpolates it: below the surface it carries the cave noises, which pull
-     * the surface between cell corners. Only used inside the cell the cave-free search found.
-     */
-    private final ThreadLocal<DensityFunction> realDensity;
-    /**
-     * The final density (without caves) computed from a given interpolated value: the world's final density with its
-     * {@code interpolated} marker replaced by {@link Probe}. Null when the probed value is the final density itself.
-     */
-    private final ThreadLocal<Probe> finalFromProbe;
+    private final ThreadLocal<Noises> noises;
+    /** The final density is sign-keeping in the interpolated value whatever the place: no need to compute it. */
+    private final boolean interpolatedSign;
+    private final boolean interpolates;
     private final int minY;
     private final int maxY;
     private final int cellHeight;
@@ -85,7 +93,6 @@ public final class SurfaceSampler {
         NoiseRouter wiredRouter = C2me.router(randomState, surfaceSettings, seed);
         DensityFunction strippedFinal = wiredRouter.finalDensity();
         DensityFunction wired = signal(strippedFinal, settings.noiseSettings());
-        this.noises = ThreadLocal.withInitial(() -> new ColumnNoises(wired, wiredRouter));
         // With caves the final density holds more interpolated values (noodle caves have their own, and vanilla adds
         // them per block, outside the terrain's). The terrain's is the one that loses its caves the same way.
         DensityFunction realInner = null;
@@ -102,16 +109,63 @@ public final class SurfaceSampler {
         RandomState realState = RandomState.create(realSettings, registries.lookupOrThrow(Registries.NOISE), seed);
         binder.bind(realState);
         DensityFunction realWired = C2me.router(realState, realSettings, seed).finalDensity();
-        this.realDensity = ThreadLocal.withInitial(() -> realWired.mapAll(new ColumnCachingVisitor()));
-        this.finalFromProbe = wired != strippedFinal && realInner != null
-                ? ThreadLocal.withInitial(() -> Probe.into(strippedFinal))
-                : null;
+        Functions densities = new Functions(wired, realWired,
+                wired != strippedFinal && realInner != null ? strippedFinal : null, wiredRouter);
         NoiseSettings noise = settings.noiseSettings();
         this.minY = noise.minY();
         this.maxY = noise.minY() + noise.height();
         this.cellHeight = noise.getCellHeight();
         this.cellWidth = noise.getCellWidth();
         this.seaLevel = settings.seaLevel();
+        DensityCompiler compiler = new DensityCompiler();
+        boolean compile = compiles(densities, compiler);
+        BiomeIndex<Holder<Biome>> index = biomeIndex(densities, compiler, compile);
+        this.noises = ThreadLocal.withInitial(() -> new Noises(densities, compiler, compile, biomeSource, index,
+                randomState.sampler()));
+        DensityCompiler.Around finalDensity = noises.get().finalDensity;
+        this.interpolates = finalDensity != null;
+        this.interpolatedSign = finalDensity != null && finalDensity.keepsSign();
+    }
+
+    /**
+     * Whether the compiled functions give the original ones' values, checked on sample points: mods may have changed
+     * what vanilla's functions do.
+     */
+    private boolean compiles(Functions functions, DensityCompiler compiler) {
+        try {
+            Noises compiled = new Noises(functions, compiler, true, biomeSource, null, randomState.sampler());
+            Noises original = new Noises(functions, compiler, false, biomeSource, null, randomState.sampler());
+            Random random = new Random(2);
+            for (int i = 0; i < CHECKED_COLUMNS; i++) {
+                int reach = i % 4 == 0 ? 20_000_000 : 30_000;
+                int x = random.nextInt(2 * reach) - reach;
+                int z = random.nextInt(2 * reach) - reach;
+                for (int j = 0; j < CHECKED_HEIGHTS; j++) {
+                    int y = minY + random.nextInt(maxY - minY);
+                    if (!compiled.agrees(original, x, y, z)) {
+                        DhTurbo.LOGGER.info("Compiled terrain noise differs from the world's own at {} {} {}: using the latter",
+                                x, y, z);
+                        return false;
+                    }
+                }
+            }
+            return true;
+        } catch (RuntimeException | LinkageError e) {
+            DhTurbo.LOGGER.warn("The world's terrain noise cannot be compiled, using it as it is", e);
+            return false;
+        }
+    }
+
+    @Nullable
+    private BiomeIndex<Holder<Biome>> biomeIndex(Functions functions, DensityCompiler compiler, boolean compile) {
+        try {
+            BiomeIndex<Holder<Biome>> index = BiomeLookup.index(biomeSource);
+            return index != null && new Noises(functions, compiler, compile, biomeSource, index, randomState.sampler())
+                    .biomes.matchesSource(minY, maxY - minY) ? index : null;
+        } catch (RuntimeException | LinkageError e) {
+            DhTurbo.LOGGER.warn("The biome source's index cannot be read, asking the source itself", e);
+            return null;
+        }
     }
 
     @SuppressWarnings("deprecation") // disableMobGeneration has to be copied over to rebuild the settings record
@@ -140,35 +194,8 @@ public final class SurfaceSampler {
      * heightmap (water is not solid). {@code hintY} is where the search starts: the height of a nearby column.
      */
     public int surfaceHeight(int x, int z, int hintY) {
-        DensityFunction function = noises.get().density;
         int y = Mth.clamp(Math.floorDiv(hintY - minY, cellHeight) * cellHeight + minY, minY, maxY - cellHeight);
-        double value = function.compute(new DensityFunction.SinglePointContext(x, y, z));
-        if (value > 0) {
-            while (true) {
-                int above = y + cellHeight;
-                if (above >= maxY) {
-                    return maxY;
-                }
-                double aboveValue = function.compute(new DensityFunction.SinglePointContext(x, above, z));
-                if (aboveValue <= 0) {
-                    return crossing(y, value, aboveValue);
-                }
-                y = above;
-                value = aboveValue;
-            }
-        }
-        while (true) {
-            int below = y - cellHeight;
-            if (below < minY) {
-                return minY;
-            }
-            double belowValue = function.compute(new DensityFunction.SinglePointContext(x, below, z));
-            if (belowValue > 0) {
-                return crossing(below, belowValue, value);
-            }
-            y = below;
-            value = belowValue;
-        }
+        return noises.get().density.surface(x, y, z, minY, maxY, cellHeight);
     }
 
     private static final KeyDispatchDataCodec<? extends DensityFunction> INTERPOLATED =
@@ -219,12 +246,12 @@ public final class SurfaceSampler {
 
     /** The probed density at a block: positive is solid. Only meaningful on cell corners. */
     public double density(int x, int y, int z) {
-        return noises.get().density.compute(new DensityFunction.SinglePointContext(x, y, z));
+        return noises.get().density.at(x, y, z);
     }
 
     /** The interpolated density with caves at a cell corner, as vanilla interpolates it. */
     public double realDensity(int x, int y, int z) {
-        return realDensity.get().compute(new DensityFunction.SinglePointContext(x, y, z));
+        return noises.get().realDensity.at(x, y, z);
     }
 
     /**
@@ -233,7 +260,8 @@ public final class SurfaceSampler {
      * cached by the caller) and then goes through the rest of the final density. Positive is solid.
      */
     public double blockDensity(int x, int y, int z, CornerSource corners) {
-        if (finalFromProbe == null) {
+        DensityCompiler.Around finalDensity = noises.get().finalDensity;
+        if (finalDensity == null) {
             // The final density is probed directly; caves are not part of it.
             return density(x, y, z);
         }
@@ -249,9 +277,7 @@ public final class SurfaceSampler {
         double value = Mth.lerp3(fx, fy, fz,
                 corners.at(x0, y0, z0), corners.at(x1, y0, z0), corners.at(x0, y1, z0), corners.at(x1, y1, z0),
                 corners.at(x0, y0, z1), corners.at(x1, y0, z1), corners.at(x0, y1, z1), corners.at(x1, y1, z1));
-        Probe probe = finalFromProbe.get();
-        probe.value = value;
-        return probe.function.compute(new DensityFunction.SinglePointContext(x, y, z));
+        return finalDensity.at(value, x, y, z);
     }
 
     /**
@@ -260,13 +286,23 @@ public final class SurfaceSampler {
      * the value is returned as it is). Positive is solid.
      */
     public double finalDensity(double interpolated, int x, int y, int z) {
-        if (finalFromProbe == null) {
-            return interpolated;
-        }
-        Probe probe = finalFromProbe.get();
-        probe.value = interpolated;
-        return probe.function.compute(new DensityFunction.SinglePointContext(x, y, z));
+        DensityCompiler.Around finalDensity = noises.get().finalDensity;
+        return finalDensity == null ? interpolated : finalDensity.at(interpolated, x, y, z);
     }
+
+    /** Whether the final density is a function of the value interpolated between corners' {@link #realDensity}. */
+    boolean interpolates() {
+        return interpolates;
+    }
+
+    /** Whether {@link #finalDensity} is above zero: the block is solid. */
+    public boolean solid(double interpolated, int x, int y, int z) {
+        return interpolatedSign && Math.abs(interpolated) > SIGN_LIMIT ? interpolated > 0
+                : finalDensity(interpolated, x, y, z) > 0;
+    }
+
+    /** Below this the squeezing may round a density to zero. */
+    private static final double SIGN_LIMIT = 1e-100;
 
     /** Interpolated values at cell corners, see {@link #blockDensity}. */
     @FunctionalInterface
@@ -274,60 +310,67 @@ public final class SurfaceSampler {
         double at(int x, int y, int z);
     }
 
-    /** One thread's terrain density and climate, sharing the caches of what they have in common. */
-    private static final class ColumnNoises {
-        final DensityFunction density;
-        final Climate.Sampler climate;
-
-        ColumnNoises(DensityFunction wired, NoiseRouter router) {
-            ColumnCachingVisitor visitor = new ColumnCachingVisitor();
-            this.density = wired.mapAll(visitor);
-            this.climate = new Climate.Sampler(router.temperature().mapAll(visitor), router.vegetation().mapAll(visitor),
-                    router.continents().mapAll(visitor), router.erosion().mapAll(visitor),
-                    router.depth().mapAll(visitor), router.ridges().mapAll(visitor), List.of());
-        }
+    /**
+     * The world's functions, wired.
+     *
+     * @param density       what the surface search probes, without caves
+     * @param realDensity   the same value with caves, as vanilla interpolates it: below the surface it carries the cave
+     *                      noises, which pull the surface between cell corners. Only used around the surface the
+     *                      cave-free search found
+     * @param finalDensity  the final density (without caves) around the interpolated value; null when the probed value is
+     *                      the final density itself
+     */
+    private record Functions(DensityFunction density, DensityFunction realDensity, @Nullable DensityFunction finalDensity,
+                             NoiseRouter router) {
     }
 
-    /** Stands in for the interpolated value inside a final density; holds the value to use. */
-    private static final class Probe implements DensityFunction {
-        private double value;
-        private DensityFunction function;
+    /** One thread's densities and climate, sharing the caches of what they have in common. */
+    private static final class Noises {
+        final Node density;
+        final Node realDensity;
+        @Nullable
+        final DensityCompiler.Around finalDensity;
+        final Node[] climate;
+        final BiomeLookup biomes;
 
-        static Probe into(DensityFunction finalDensity) {
-            Probe probe = new Probe();
-            probe.function = finalDensity.mapAll(node -> node instanceof DensityFunctions.MarkerOrMarked marker
-                    && marker.codec() == INTERPOLATED ? probe : node).mapAll(new ColumnCachingVisitor());
-            return probe;
+        Noises(Functions functions, DensityCompiler compiler, boolean compile, BiomeSource source,
+               @Nullable BiomeIndex<Holder<Biome>> index, Climate.Sampler world) {
+            DensityCompiler.Session session = compiler.session();
+            ColumnCachingVisitor visitor = new ColumnCachingVisitor();
+            UnaryOperator<DensityFunction> cached = function -> function.mapAll(visitor);
+            Function<DensityFunction, Node> node = compile ? session::compile
+                    : function -> session.uncompiled(cached.apply(function));
+            this.density = node.apply(functions.density);
+            this.realDensity = node.apply(functions.realDensity);
+            this.finalDensity = functions.finalDensity == null ? null
+                    : compile ? compiler.around(functions.finalDensity)
+                    : compiler.aroundUncompiled(functions.finalDensity, cached);
+            NoiseRouter router = functions.router;
+            DensityFunction[] parameters = {router.temperature(), router.vegetation(), router.continents(),
+                    router.erosion(), router.depth(), router.ridges()};
+            this.climate = new Node[parameters.length];
+            for (int i = 0; i < parameters.length; i++) {
+                climate[i] = compile ? session.compileForColumns(parameters[i]) : node.apply(parameters[i]);
+                parameters[i] = session.asFunction(climate[i], parameters[i]);
+            }
+            Climate.Sampler sampler = new Climate.Sampler(parameters[0], parameters[1], parameters[2], parameters[3],
+                    parameters[4], parameters[5], List.of());
+            Platform.INSTANCE.copyClimateSeed(world, sampler);
+            this.biomes = new BiomeLookup(source, climate, sampler, index);
         }
 
-        @Override
-        public double compute(FunctionContext context) {
-            return value;
-        }
-
-        @Override
-        public void fillArray(double[] array, ContextProvider contextProvider) {
-            contextProvider.fillAllDirectly(array, this);
-        }
-
-        @Override
-        public DensityFunction mapChildren(Visitor visitor) {
-            return this;
-        }
-
-        @Override
-        public double minValue() {
-            return -1e6;
-        }
-
-        @Override
-        public double maxValue() {
-            return 1e6;
-        }
-
-        @Override
-        public KeyDispatchDataCodec<? extends DensityFunction> codec() {
-            throw new UnsupportedOperationException("Probes are not serializable");
+        boolean agrees(Noises other, int x, int y, int z) {
+            if (!density.agrees(other.density, x, y, z) || !realDensity.agrees(other.realDensity, x, y, z)) {
+                return false;
+            }
+            for (int i = 0; i < climate.length; i++) {
+                if (!climate[i].agrees(other.climate[i], x, y, z)) {
+                    return false;
+                }
+            }
+            double interpolated = (x + y) % 3 * 0.4;
+            return finalDensity == null
+                    || finalDensity.at(interpolated, x, y, z) == other.finalDensity.at(interpolated, x, y, z);
         }
     }
 
@@ -352,18 +395,11 @@ public final class SurfaceSampler {
 
     /** Biome of a quart (4x4x4 blocks), as chunk generation stores it. */
     public Holder<Biome> noiseBiome(int quartX, int quartY, int quartZ) {
-        return biomeSource.getNoiseBiome(quartX, quartY, quartZ, noises.get().climate);
+        return noises.get().biomes.at(quartX, quartY, quartZ);
     }
 
     /** Biome at the given block, sampled the way chunk generation does. */
     public Holder<Biome> biome(int x, int y, int z) {
-        return biomeSource.getNoiseBiome(QuartPos.fromBlock(x), QuartPos.fromBlock(y), QuartPos.fromBlock(z),
-                noises.get().climate);
-    }
-
-    /** First non-solid Y between a solid cell corner {@code lowY} and the non-solid corner above it. */
-    private int crossing(int lowY, double lowValue, double highValue) {
-        double blocks = lowValue / (lowValue - highValue) * cellHeight;
-        return lowY + Math.min(cellHeight, (int) Math.ceil(blocks));
+        return noiseBiome(QuartPos.fromBlock(x), QuartPos.fromBlock(y), QuartPos.fromBlock(z));
     }
 }

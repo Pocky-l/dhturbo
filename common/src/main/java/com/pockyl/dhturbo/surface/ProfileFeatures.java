@@ -1,19 +1,11 @@
 package com.pockyl.dhturbo.surface;
 
-import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
-import it.unimi.dsi.fastutil.ints.Int2ObjectRBTreeMap;
-import it.unimi.dsi.fastutil.ints.Int2ObjectSortedMap;
-import it.unimi.dsi.fastutil.ints.IntRBTreeSet;
-import it.unimi.dsi.fastutil.ints.IntSortedSet;
-import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
-import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2IntMap;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.HolderSet;
 import net.minecraft.core.RegistryAccess;
-import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.FeatureSorter;
 import net.minecraft.world.level.block.Blocks;
@@ -32,6 +24,7 @@ import com.pockyl.dhturbo.DhTurbo;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -171,10 +164,13 @@ public final class ProfileFeatures {
         int fromChunkZ = (minZ - CHUNK_REACH) >> 4;
         int toChunkX = (minX + size + CHUNK_REACH - 1) >> 4;
         int toChunkZ = (minZ + size + CHUNK_REACH - 1) >> 4;
+        // Features reach into the chunks around their own: rows share what they work out about the terrain.
+        Profiles profiles = new Profiles((fromChunkX << 4) - CHUNK_REACH, (fromChunkZ << 4) - CHUNK_REACH,
+                (toChunkX - fromChunkX + 1 << 4) + 2 * CHUNK_REACH);
         List<VirtualLevel> rows = new ArrayList<>();
         List<Runnable> tasks = new ArrayList<>();
         for (int chunkZ = fromChunkZ; chunkZ <= toChunkZ; chunkZ++) {
-            Ground ground = new Ground();
+            Ground ground = new Ground(profiles);
             VirtualLevel level = new VirtualLevel(ground, seed, minY, height, seaLevel, registries, dimensionType);
             rows.add(level);
             int row = chunkZ;
@@ -186,36 +182,19 @@ public final class ProfileFeatures {
             });
         }
         SurfaceTile.run(tasks);
-        List<Int2ObjectSortedMap<BlockState>> placed = new ArrayList<>(width * width);
-        for (int i = 0; i < width * width; i++) {
-            placed.add(null);
-        }
-        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        ColumnStacks placed = new ColumnStacks(width * width);
         for (VirtualLevel level : rows) {
             failures.add(level.failures());
-            for (Long2ObjectMap.Entry<BlockState> entry : level.writes().long2ObjectEntrySet()) {
-                pos.set(entry.getLongKey());
-                int i = Math.floorDiv(pos.getX() - minX, spacing);
-                int j = Math.floorDiv(pos.getZ() - minZ, spacing);
-                BlockState state = entry.getValue();
-                if (i < 0 || j < 0 || i >= width || j >= width) {
-                    continue;
-                }
-                boolean corner = pos.getX() == minX + i * spacing && pos.getZ() == minZ + j * spacing;
+            level.placed().forEach(minX, minZ, minX + size - 1, minZ + size - 1, (x, y, z, state) -> {
+                int i = (x - minX) / spacing;
+                int j = (z - minZ) / spacing;
+                int rank = x - minX - i * spacing + (z - minZ - j * spacing) * spacing;
                 // Distant Horizons merges real columns slice by slice and only air loses, so a wide column holds a block
                 // wherever any column under it does; what a feature cleared stays with the corner, like the ground.
-                if (state.isAir() && !corner) {
-                    continue;
+                if (rank == 0 || !state.isAir()) {
+                    placed.put(i + j * width, y, rank, state);
                 }
-                Int2ObjectSortedMap<BlockState> column = placed.get(i + j * width);
-                if (column == null) {
-                    column = new Int2ObjectRBTreeMap<>();
-                    placed.set(i + j * width, column);
-                }
-                if (corner || !column.containsKey(pos.getY())) {
-                    column.put(pos.getY(), state);
-                }
-            }
+            });
         }
         RealStructures.Column[] columns = new RealStructures.Column[width * width];
         for (int i = 0; i < columns.length; i++) {
@@ -227,53 +206,55 @@ public final class ProfileFeatures {
     }
 
     /** Runs of one block; the top stays unset, nothing on these columns gets snow. */
-    private RealStructures.Column column(Int2ObjectSortedMap<BlockState> blocks) {
-        List<int[]> ranges = new ArrayList<>();
-        List<BlockState> states = new ArrayList<>();
-        BlockState run = null;
-        int from = 0;
-        int to = 0;
-        for (Int2ObjectMap.Entry<BlockState> entry : blocks.int2ObjectEntrySet()) {
-            if (run != null && (entry.getIntKey() != to || entry.getValue() != run)) {
-                ranges.add(new int[]{from, to});
-                states.add(run);
-                run = null;
+    private RealStructures.Column column(ColumnStacks.Stack stack) {
+        BlockState[] blocks = stack.blocks();
+        int runs = 0;
+        for (int n = 0; n < blocks.length; n++) {
+            if (blocks[n] != null && (n == 0 || blocks[n] != blocks[n - 1])) {
+                runs++;
             }
-            if (run == null) {
-                run = entry.getValue();
-                from = entry.getIntKey();
+        }
+        int[] bottoms = new int[runs];
+        int[] tops = new int[runs];
+        BlockState[] states = new BlockState[runs];
+        int run = -1;
+        for (int n = 0; n < blocks.length; n++) {
+            if (blocks[n] == null) {
+                continue;
             }
-            to = entry.getIntKey() + 1;
+            int y = stack.bottom() + n;
+            if (n == 0 || blocks[n] != blocks[n - 1]) {
+                run++;
+                bottoms[run] = y;
+                states[run] = blocks[n];
+            }
+            tops[run] = y + 1;
         }
-        ranges.add(new int[]{from, to});
-        states.add(run);
-        int[] bottoms = new int[ranges.size()];
-        int[] tops = new int[ranges.size()];
-        for (int i = 0; i < bottoms.length; i++) {
-            bottoms[i] = ranges.get(i)[0];
-            tops[i] = ranges.get(i)[1];
-        }
-        return new RealStructures.Column(bottoms, tops, states.toArray(new BlockState[0]), minY);
+        return new RealStructures.Column(bottoms, tops, states, minY);
     }
 
     private void decorate(VirtualLevel level, Ground ground, WorldgenRandom random, int blockX, int blockZ) {
         long decorationSeed = random.setDecorationSeed(seed, blockX, blockZ);
         BlockPos origin = new BlockPos(blockX, minY, blockZ);
+        // Vanilla takes the features of every biome in the 3x3 chunks around; a point in each finds them.
+        Set<Holder<Biome>> biomes = new HashSet<>();
+        for (int dx = -8; dx <= 24; dx += 16) {
+            for (int dz = -8; dz <= 24; dz += 16) {
+                biomes.add(ground.biome(blockX + dx, minY + height / 2, blockZ + dz));
+            }
+        }
+        BitSet features = new BitSet();
         for (int s = 0; s < STEPS.length; s++) {
-            Map<Holder<Biome>, int[]> perBiome = biomeFeatures.get(s);
-            IntSortedSet features = new IntRBTreeSet();
-            // Vanilla takes the features of every biome in the 3x3 chunks around; a point in each finds them.
-            for (int dx = -8; dx <= 24; dx += 16) {
-                for (int dz = -8; dz <= 24; dz += 16) {
-                    int[] indices = perBiome.get(ground.biome(blockX + dx, minY + height / 2, blockZ + dz));
-                    if (indices != null) {
-                        for (int index : indices) {
-                            features.add(index);
-                        }
+            features.clear();
+            for (Holder<Biome> biome : biomes) {
+                int[] indices = biomeFeatures.get(s).get(biome);
+                if (indices != null) {
+                    for (int index : indices) {
+                        features.set(index);
                     }
                 }
             }
-            for (int index : features) {
+            for (int index = features.nextSetBit(0); index >= 0; index = features.nextSetBit(index + 1)) {
                 random.setFeatureSeed(decorationSeed, index, STEPS[s].ordinal());
                 PlacedFeature feature = stepFeatures.get(s).get(index);
                 long start = TIMED ? System.nanoTime() : 0L;
@@ -296,16 +277,115 @@ public final class ProfileFeatures {
         }
     }
 
+    /** What is known about one column: where it is solid and, block by block as they are asked for, what it is made of. */
+    private static final class Profile {
+        private final boolean[] solid;
+        /** First open Y above the highest solid block of the column, or the bottom of the world. */
+        private final int top;
+        /** Two rows may fill in the same block at once; they come to the same answer. */
+        private final BlockState[] ruled;
+
+        Profile(boolean[] solid, int minY) {
+            this.solid = solid;
+            this.ruled = new BlockState[solid.length];
+            int highest = solid.length - 1;
+            while (highest >= 0 && !solid[highest]) {
+                highest--;
+            }
+            this.top = minY + highest + 1;
+        }
+    }
+
+    /**
+     * The columns of the area features are replayed on, worked out as they are asked for and shared by all rows. Without
+     * locks: at worst two rows work out the same column.
+     */
+    private final class Profiles {
+        private final int minX;
+        private final int minZ;
+        private final int size;
+        private final Profile[] columns;
+        private final int cell = sampler.cellWidth();
+        private final int cornerMinX;
+        private final int cornerMinZ;
+        private final int cornerSize;
+        private final double[][] corners;
+
+        Profiles(int minX, int minZ, int size) {
+            this.minX = minX;
+            this.minZ = minZ;
+            this.size = size;
+            this.columns = new Profile[size * size];
+            this.cornerMinX = Math.floorDiv(minX, cell);
+            this.cornerMinZ = Math.floorDiv(minZ, cell);
+            this.cornerSize = size / cell + 3;
+            this.corners = new double[cornerSize * cornerSize][];
+        }
+
+        Profile at(int x, int z) {
+            int i = x - minX;
+            int j = z - minZ;
+            if (i < 0 || j < 0 || i >= size || j >= size) {
+                // Hardly ever: nothing vanilla places reaches that far.
+                return make(x, z);
+            }
+            Profile known = columns[i + j * size];
+            if (known == null) {
+                known = make(x, z);
+                columns[i + j * size] = known;
+            }
+            return known;
+        }
+
+        private Profile make(int x, int z) {
+            int cellX = Math.floorDiv(x, cell);
+            int cellZ = Math.floorDiv(z, cell);
+            return new Profile(profile.column(x, z, corner(cellX, cellZ), corner(cellX + 1, cellZ), corner(cellX, cellZ + 1),
+                    corner(cellX + 1, cellZ + 1), (double) (x - cellX * cell) / cell, (double) (z - cellZ * cell) / cell), minY);
+        }
+
+        private double[] corner(int cellX, int cellZ) {
+            int i = cellX - cornerMinX;
+            int j = cellZ - cornerMinZ;
+            if (i < 0 || j < 0 || i >= cornerSize || j >= cornerSize) {
+                return profile.corner(cellX * cell, cellZ * cell);
+            }
+            double[] known = corners[i + j * cornerSize];
+            if (known == null) {
+                known = profile.corner(cellX * cell, cellZ * cell);
+                corners[i + j * cornerSize] = known;
+            }
+            return known;
+        }
+    }
+
     /** The terrain as features see it, for one row of chunks on one thread. */
     private final class Ground implements VirtualLevel.Terrain {
-        private final ProfileTerrain.Columns columns = profile.columns();
-        private final Long2ObjectOpenHashMap<VanillaSurface.Column> ruled = new Long2ObjectOpenHashMap<>();
+        private final Profiles profiles;
         private final BlockState rock = generator.generatorSettings().value().defaultBlock();
         private final BlockState fluid = generator.generatorSettings().value().defaultFluid();
+        /** The surface rules, taken by the thread the row runs on. */
+        private VanillaSurface.Pass rules;
+        private Profile last;
+        private int lastX;
+        private int lastZ;
+
+        Ground(Profiles profiles) {
+            this.profiles = profiles;
+        }
+
+        private Profile at(int x, int z) {
+            if (last == null || x != lastX || z != lastZ) {
+                last = profiles.at(x, z);
+                lastX = x;
+                lastZ = z;
+            }
+            return last;
+        }
 
         @Override
         public int ground(int x, int z) {
-            return columns.top(x, z);
+            return at(x, z).top;
         }
 
         @Override
@@ -320,7 +400,12 @@ public final class ProfileFeatures {
 
         @Override
         public Boolean solid(int x, int y, int z) {
-            return columns.solid(x, y, z);
+            return rockAt(x, y, z);
+        }
+
+        @Override
+        public boolean rockAt(int x, int y, int z) {
+            return y >= minY && y < minY + height && at(x, z).solid[y - minY];
         }
 
         @Override
@@ -340,9 +425,19 @@ public final class ProfileFeatures {
             if (surface == null || y < minY || y >= minY + height) {
                 return null;
             }
-            VanillaSurface.Column column = ruled.computeIfAbsent(ChunkPos.pack(x, z), key -> surface
-                    .pass(x, z, (a, b) -> sampler.maxY(), false).profileColumn(x, z, columns.at(x, z)).copy());
-            return y >= column.bottom() && y < column.top() ? column.at(y) : Blocks.AIR.defaultBlockState();
+            Profile column = at(x, z);
+            if (!column.solid[y - minY]) {
+                return VanillaSurface.open(y, seaLevel, fluid);
+            }
+            BlockState known = column.ruled[y - minY];
+            if (known == null) {
+                if (rules == null) {
+                    rules = surface.pass(x, z, (a, b) -> sampler.maxY(), false);
+                }
+                known = rules.profileBlock(x, z, column.solid, y);
+                column.ruled[y - minY] = known;
+            }
+            return known;
         }
     }
 }
