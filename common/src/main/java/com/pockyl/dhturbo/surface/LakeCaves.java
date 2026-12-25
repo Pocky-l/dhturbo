@@ -7,6 +7,7 @@ import net.minecraft.core.Holder;
 import net.minecraft.core.QuartPos;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.LevelHeightAccessor;
+import net.minecraft.world.level.biome.BiomeGenerationSettings;
 import net.minecraft.world.level.chunk.CarverOutput;
 import net.minecraft.world.level.levelgen.LegacyRandomSource;
 import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
@@ -42,6 +43,14 @@ final class LakeCaves {
     private final WorldGenerationContext context;
     private final Map<Long, Boolean> opened = new ConcurrentHashMap<>();
     private final Map<Long, List<Holder<WorldCarver>>> carvers = new ConcurrentHashMap<>();
+    /**
+     * The different carver lists of the world's biomes. Vanilla's biomes all have the same one, so no biome has to be
+     * looked up; with several, it only matters in chunks where one of their carvers starts.
+     */
+    private final List<List<Holder<WorldCarver>>> carverLists;
+    /** Per place in a carver list: the two factors {@code setLargeFeatureSeed} draws from the world seed. */
+    private final long[] seedFactorsX;
+    private final long[] seedFactorsZ;
     /** Carvers that threw (a mod's carver needing more than vanilla's context): skipped. */
     final AtomicInteger failed = new AtomicInteger();
 
@@ -52,6 +61,28 @@ final class LakeCaves {
         this.seed = seed;
         this.context = new WorldGenerationContext(generator,
                 LevelHeightAccessor.create(sampler.minY(), sampler.maxY() - sampler.minY()));
+        this.carverLists = generator.getBiomeSource().possibleBiomes().stream()
+                .map(biome -> airCarvers(generator.getBiomeGenerationSettings(biome))).distinct().toList();
+        int longest = carverLists.stream().mapToInt(List::size).max().orElse(0);
+        this.seedFactorsX = new long[longest];
+        this.seedFactorsZ = new long[longest];
+        WorldgenRandom random = new WorldgenRandom(new LegacyRandomSource(0));
+        for (int index = 0; index < longest; index++) {
+            random.setSeed(seed + index);
+            seedFactorsX[index] = random.nextLong();
+            seedFactorsZ[index] = random.nextLong();
+        }
+    }
+
+    private static List<Holder<WorldCarver>> airCarvers(BiomeGenerationSettings biome) {
+        List<Holder<WorldCarver>> list = new ArrayList<>();
+        WorldgenApi.airCarvers(biome).forEach(list::add);
+        return list;
+    }
+
+    /** {@code WorldgenRandom.setLargeFeatureSeed(seed + index, chunkX, chunkZ)}. */
+    private void seedCarver(WorldgenRandom random, int index, int chunkX, int chunkZ) {
+        random.setSeed(chunkX * seedFactorsX[index] ^ chunkZ * seedFactorsZ[index] ^ seed + index);
     }
 
     /**
@@ -117,10 +148,10 @@ final class LakeCaves {
                 int fromX = chunkX + dx;
                 int fromZ = chunkZ + dz;
                 ChunkPos from = new ChunkPos(fromX, fromZ);
-                int index = 0;
-                for (Holder<WorldCarver> holder : carversOf(fromX, fromZ)) {
-                    WorldCarver carver = holder.value();
-                    random.setLargeFeatureSeed(seed + index, fromX, fromZ);
+                List<Holder<WorldCarver>> carversHere = startingCarvers(random, fromX, fromZ);
+                for (int index = 0; index < carversHere.size(); index++) {
+                    WorldCarver carver = carversHere.get(index).value();
+                    seedCarver(random, index, fromX, fromZ);
                     if (carver.isStartChunk(random)) {
                         try {
                             carver.carve(context, random, chunk, from, output);
@@ -133,11 +164,26 @@ final class LakeCaves {
                             return true;
                         }
                     }
-                    index++;
                 }
             }
         }
         return false;
+    }
+
+    /** The carvers of a chunk, or none when no carver of any biome starts there. */
+    private List<Holder<WorldCarver>> startingCarvers(WorldgenRandom random, int chunkX, int chunkZ) {
+        if (carverLists.size() == 1) {
+            return carverLists.getFirst();
+        }
+        for (List<Holder<WorldCarver>> list : carverLists) {
+            for (int index = 0; index < list.size(); index++) {
+                seedCarver(random, index, chunkX, chunkZ);
+                if (list.get(index).value().isStartChunk(random)) {
+                    return carversOf(chunkX, chunkZ);
+                }
+            }
+        }
+        return List.of();
     }
 
     /** The carvers of the biome a chunk's carving uses: the one at its corner, at y 0 (as {@code carverBiome}). */
@@ -145,9 +191,8 @@ final class LakeCaves {
         long key = TreeCalibration.pack(chunkX, chunkZ);
         List<Holder<WorldCarver>> list = carvers.get(key);
         if (list == null) {
-            list = new ArrayList<>();
-            WorldgenApi.airCarvers(generator.getBiomeGenerationSettings(sampler.noiseBiome(
-                    QuartPos.fromBlock(chunkX << 4), 0, QuartPos.fromBlock(chunkZ << 4)))).forEach(list::add);
+            list = airCarvers(generator.getBiomeGenerationSettings(sampler.noiseBiome(
+                    QuartPos.fromBlock(chunkX << 4), 0, QuartPos.fromBlock(chunkZ << 4))));
             if (carvers.size() > CACHE_LIMIT) {
                 carvers.clear();
             }

@@ -34,16 +34,19 @@
 | 1.20.1 | [Forge](https://files.minecraftforge.net), Fabric | branch `1.20.1` |
 
 Every version needs [Distant Horizons](https://www.curseforge.com/minecraft/mc-mods/distant-horizons) 3.3.3 or newer (3.4
-works too) for its Minecraft version. On Fabric it also needs [Fabric API](https://www.curseforge.com/minecraft/mc-mods/fabric-api) and
+and 3.5 work too) for its Minecraft version. On Fabric it also needs [Fabric API](https://www.curseforge.com/minecraft/mc-mods/fabric-api) and
 [Forge Config API Port](https://www.curseforge.com/minecraft/mc-mods/forge-config-api-port).
 
 ## Features
 
 - 🚀 **Fast distant terrain** - level-of-detail terrain without generating chunks: a far tile costs about as much as a
   near one.
-- ⚡ **Horizon first** - in singleplayer the whole view of a new world is there about 3 seconds after you join, coarse at
-  first, then it sharpens pass by pass, starting with what you look at. Every tile is done in under 30 seconds (6-core PC,
+- ⚡ **Horizon first** - in singleplayer the whole view of a new world is there about 3 seconds after you join, a step or
+  two coarser at first (no huge blocks up front), then it sharpens pass by pass, starting with what you look at. Every tile is done in about 20 seconds (6-core PC,
   LOD radius 256 chunks).
+- 🖱️ **Smooth while it loads** - a third less processor time than 1.6.8 for the same view, and fewer long frames. After
+  joining or teleporting Distant Horizons starts with fewer threads, and the generator steps back when frames, server
+  ticks or memory suffer.
 - 📊 **Measured** - in Distant Horizons' own pregeneration (1 km around spawn, same world): about 7x faster than its
   default chunk generation with under a fifth of the CPU time; 94-98% of land columns have the real height at every
   distance and biomes agree on 99.5%, checked against real chunks
@@ -110,8 +113,8 @@ The mod adds no blocks or items.
 
 | Option | Default | Meaning |
 |---|---|---|
-| `enabled` | `true` | Generate distant terrain with this mod instead of the Distant Horizons generator |
-| `threads` | `0` | Worker threads, 0 = two thirds of the CPU cores (needs a restart) |
+| `generator` | `TURBO` | What generates distant terrain: `TURBO` this mod, `DISTANT_HORIZONS` its own generator, `NONE` nothing (you see only where you have been) |
+| `threads` | `0` | Worker threads. 0 = automatic: up to two thirds of the CPU cores, fewer while the game would stutter. Another number is used as it is (needs a restart) |
 | `exact_radius` | `16` | Chunks around you redrawn by the game's real generator while idle, singleplayer; a radius below your render distance does nothing; 0 = off |
 | `exact_radius_server` | `0` | The same on a dedicated server with Distant Horizons, around every player online; 0 = off |
 | `full_resolution` | `false` | Let caves shape columns up to 4 blocks wide everywhere; about twice the time, few columns change |
@@ -123,6 +126,7 @@ The mod adds no blocks or items.
 | `ground_cover` | `true` | Grass and flowers: the game's own near you, per biome farther away |
 | `soft_plant_colors` | `true` | Client: blend plant colours into the ground under them instead of painting the whole block (all LODs, also from real chunks) |
 | `excluded_dimensions` | `[]` | Dimensions left to the Distant Horizons generator, by id, e.g. `["minecraft:the_end"]`. It draws its rough surface there; for real chunks turn on `real_chunks_nearby` too |
+| `trust_server_terrain` | `false` | Client: on a server that shares its seed, generate distant terrain even when the terrain of your game differs from the server's; it may then look different from the real one |
 | `share_worldgen` | `true` | Server without Distant Horizons: send players with this mod the world seed and terrain settings, so they generate distant terrain themselves; turn off if players must not know the seed |
 
 By default the mod switches the Distant Horizons generator plan to "surface only" at runtime, so Distant Horizons
@@ -135,7 +139,7 @@ is not changed. Options that change how terrain is drawn take effect the next ti
 1. Install [NeoForge](https://neoforged.net) or [Fabric](https://fabricmc.net), or [Forge](https://files.minecraftforge.net) on
    Minecraft 1.20.1. On Fabric add [Fabric API](https://www.curseforge.com/minecraft/mc-mods/fabric-api) and
    [Forge Config API Port](https://www.curseforge.com/minecraft/mc-mods/forge-config-api-port).
-2. Install [Distant Horizons](https://www.curseforge.com/minecraft/mc-mods/distant-horizons) 3.3.3 or newer (3.4 works too).
+2. Install [Distant Horizons](https://www.curseforge.com/minecraft/mc-mods/distant-horizons) 3.3.3 or newer (3.4 and 3.5 work too).
 3. Put the mod for your version into the `mods` folder: on the client for singleplayer; on the server and the clients for multiplayer.
    Distant Horizons is needed on the clients; on the server it is optional.
 
@@ -184,6 +188,15 @@ The jar is written to `build/libs/`. `./gradlew runGameTestServer` runs the game
   </tr>
 </table>
 
+**🎄 Decoration**
+
+<table>
+  <tr>
+    <td width="56"><a href="https://www.curseforge.com/minecraft/mc-mods/deck-the-fir"><img src="docs/more-mods/deck_the_fir.png" width="48" alt="Deck the Fir"></a></td>
+    <td><a href="https://www.curseforge.com/minecraft/mc-mods/deck-the-fir"><b>Deck the Fir</b></a> - a Christmas tree to decorate by hand with any item, lights and garlands (<a href="https://github.com/Pocky-l/deck-the-fir">source</a>)</td>
+  </tr>
+</table>
+
 **🔮 Magic**
 
 <table>
@@ -219,12 +232,16 @@ The jar is written to `build/libs/`. `./gradlew runGameTestServer` runs the game
     <td><a href="https://www.curseforge.com/minecraft/mc-mods/diegesis"><b>Diegesis</b></a> - a library for interfaces you work with right on the block, with no menu screen (<a href="https://github.com/Pocky-l/diegesis">source</a>)</td>
   </tr>
   <tr>
+    <td width="56"><a href="https://www.curseforge.com/minecraft/mc-mods/hands-on-cobblemon"><img src="docs/more-mods/handson_cobblemon.png" width="48" alt="Hands-On Cobblemon"></a></td>
+    <td><a href="https://www.curseforge.com/minecraft/mc-mods/hands-on-cobblemon"><b>Hands-On Cobblemon</b></a> - hold the Pokedex, pet your Pokemon and work Cobblemon's machines with your own hands (<a href="https://github.com/Pocky-l/handson-cobblemon">source</a>)</td>
+  </tr>
+  <tr>
     <td width="56"><a href="https://www.curseforge.com/minecraft/mc-mods/hands-on-delight"><img src="docs/more-mods/handson_delight.png" width="48" alt="Hands-On Delight"></a></td>
     <td><a href="https://www.curseforge.com/minecraft/mc-mods/hands-on-delight"><b>Hands-On Delight</b></a> - cook in Farmer's Delight with your own hands, right on its blocks (<a href="https://github.com/Pocky-l/handson-delight">source</a>)</td>
   </tr>
   <tr>
     <td width="56"><a href="https://www.curseforge.com/minecraft/mc-mods/hands-on-fishing"><img src="docs/more-mods/handson_fishing.png" width="48" alt="Hands-On Fishing"></a></td>
-    <td><a href="https://www.curseforge.com/minecraft/mc-mods/hands-on-fishing"><b>Hands-On Fishing</b></a> - build your fishing rod by hand and reel in live fish, on Aquaculture 2 (<a href="https://github.com/Pocky-l/handson-fishing">source</a>)</td>
+    <td><a href="https://www.curseforge.com/minecraft/mc-mods/hands-on-fishing"><b>Hands-On Fishing</b></a> - build your fishing rod by hand and reel in live fish, alone or with other fishing mods (<a href="https://github.com/Pocky-l/handson-fishing">source</a>)</td>
   </tr>
   <tr>
     <td width="56"><a href="https://www.curseforge.com/minecraft/mc-mods/hands-on-furniture"><img src="docs/more-mods/handson_furniture.png" width="48" alt="Hands-On Furniture"></a></td>

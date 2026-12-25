@@ -74,6 +74,7 @@ public final class GenerationComparison {
         try {
             List<String> report;
             int horizon = Integer.getInteger(DhTurbo.MOD_ID + ".compare.horizon", 0);
+            int golden = Integer.getInteger(DhTurbo.MOD_ID + ".compare.golden", 0);
             int lakes = Integer.getInteger(DhTurbo.MOD_ID + ".compare.lakes", 0);
             if (Boolean.getBoolean(DhTurbo.MOD_ID + ".compare.treelooks")
                     && server.overworld().getChunkSource().getGenerator() instanceof NoiseBasedChunkGenerator generator) {
@@ -89,6 +90,8 @@ public final class GenerationComparison {
                 report = LakeCheck.run(level, generator, new ColumnBuilder(generator, level.registryAccess(),
                         level.dimensionType(), level.getSeed(), UnaryOperator.identity(), level.getStructureTemplateManager(),
                         NoiseBinder.of(level)), lakes);
+            } else if (golden > 0) {
+                report = GoldenTiles.run(server, golden);
             } else if (horizon > 0) {
                 // Speed only: the horizon around fresh spawns, as Distant Horizons requests it.
                 report = HorizonBenchmark.run(server.overworld(), horizon, 3);
@@ -263,7 +266,7 @@ public final class GenerationComparison {
         TerrainCheck.Result check = TerrainCheck.run(builder, generator, level.getChunkSource().randomState(), level,
                 level.getSeed());
         report.add(String.format(Locale.ROOT, "Terrain check: %d of %d columns agree (%s); clients: %s", check.agreeing(),
-                check.compared(), check.passed() ? "drawn by DH Turbo" : "left to DH", TerrainSupport.clientProblem(level)
+                check.compared(), check.passed() ? "drawn by DH Turbo" : "left to DH", TerrainSupport.clientVerdict(level).problem()
                         .orElse("may generate it")));
         for (int s = 0; s < spacings.length; s++) {
             report.add("");
@@ -806,7 +809,7 @@ public final class GenerationComparison {
             for (ColumnBuilder.Layer layer : layers) {
                 for (int y = layer.bottom(); y < layer.top(); y++) {
                     BlockState real = chunk.getBlockState(pos.setY(y + minY));
-                    boolean same = real == layer.state() || real.isAir() && layer.state().isAir();
+                    boolean same = GoldenTiles.plain(real) == GoldenTiles.plain(layer.state()) || real.isAir() && layer.state().isAir();
                     boolean visible = y + minY >= realGround - 8;
                     countTreeBlock(0, real.is(BlockTags.LOGS), layer.state().is(BlockTags.LOGS));
                     if (real.is(BlockTags.LOGS) || layer.state().is(BlockTags.LOGS)) {

@@ -10,7 +10,6 @@ import net.minecraft.util.Mth;
 import net.minecraft.util.context.ContextKey;
 import net.minecraft.util.context.ContextMap;
 import net.minecraft.world.level.biome.Biome;
-import net.minecraft.world.level.biome.BiomeResolver;
 import net.minecraft.world.level.biome.BiomeSource;
 import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
 import net.minecraft.world.level.levelgen.NoiseRouter;
@@ -25,9 +24,14 @@ import net.minecraft.world.level.levelgen.densityfunction.DensitySamplerSet;
 import net.minecraft.world.level.levelgen.densityfunction.DensityVolume;
 import net.minecraft.world.level.levelgen.densityfunction.DfRewriteRule;
 import net.minecraft.world.level.levelgen.densityfunction.SamplerContext;
+import net.minecraft.world.level.levelgen.densityfunction.generator.ConstantFunction;
+import net.minecraft.world.level.levelgen.densityfunction.op.BinaryFunction;
 import net.minecraft.world.level.levelgen.densityfunction.op.InterpolatedFunction;
+import net.minecraft.world.level.levelgen.densityfunction.op.UnaryFunction;
 
 import com.pockyl.dhturbo.DhTurbo;
+import com.pockyl.dhturbo.surface.noise.BiomeIndex;
+import com.pockyl.dhturbo.surface.noise.BiomeLookup;
 
 import org.jetbrains.annotations.Nullable;
 
@@ -86,6 +90,11 @@ public final class SurfaceSampler {
      */
     @Nullable
     private final DensityFunction finalFromProbe;
+    /** The final density is sign-keeping in the interpolated value whatever the place: no need to compute it. */
+    private final boolean interpolatedSign;
+    /** Null when the biome source has to be asked itself. */
+    @Nullable
+    private final BiomeIndex<Holder<Biome>> biomeIndex;
     private final int minY;
     private final int maxY;
     private final int cellHeight;
@@ -132,6 +141,22 @@ public final class SurfaceSampler {
         this.cellHeight = cells.isEmpty() ? DEFAULT_CELL_HEIGHT : cells.getFirst().cellSizeY();
         this.cellWidth = cells.isEmpty() ? DEFAULT_CELL_WIDTH : cells.getFirst().cellSizeXz();
         this.seaLevel = settings.seaLevel();
+        this.interpolatedSign = finalFromProbe != null && keepsSign(finalFromProbe);
+        this.biomeIndex = biomeIndex();
+    }
+
+    /** The biome source's search tree, null when its answers differ from the source's own on sample points. */
+    @Nullable
+    private BiomeIndex<Holder<Biome>> biomeIndex() {
+        try {
+            BiomeIndex<Holder<Biome>> index = BiomeLookup.index(biomeSource);
+            SamplerContext context = SamplerContext.builder().enableCaches().build();
+            return index != null && new BiomeLookup(biomeSource, randomState.createClimateSampler(context), index)
+                    .matchesSource(minY, maxY - minY) ? index : null;
+        } catch (RuntimeException | LinkageError e) {
+            DhTurbo.LOGGER.warn("The biome source's index cannot be read, asking the source itself", e);
+            return null;
+        }
     }
 
     /**
@@ -294,6 +319,42 @@ public final class SurfaceSampler {
         return column.finalFromProbe.sampleValue(x, y, z);
     }
 
+    /** Whether the final density is a function of the value interpolated between corners' {@link #realDensity}. */
+    boolean interpolates() {
+        return finalFromProbe != null;
+    }
+
+    /**
+     * Whether the function around the {@link Probe} is above zero exactly when the interpolated value is: it only
+     * scales and squeezes it, takes the minimum with a removed cave, and adds the structures' beard, which the sampler's
+     * context does not have.
+     */
+    private static boolean keepsSign(DensityFunction function) {
+        return switch (function) {
+            case Probe probe -> true;
+            case DensityFunctions.HolderHolder(Holder<DensityFunction> holder) -> keepsSign(holder.value());
+            case UnaryFunction(UnaryFunction.Type type, DensityFunction input) -> (type == UnaryFunction.Type.SQUEEZE
+                    || type == UnaryFunction.Type.HALF_NEGATIVE || type == UnaryFunction.Type.QUARTER_NEGATIVE) && keepsSign(input);
+            case BinaryFunction(BinaryFunction.Type type, DensityFunction left, DensityFunction right) -> switch (type) {
+                case ADD -> right.equals(DensityFunctions.beardifier()) && keepsSign(left);
+                case MIN -> CaveStripper.solid(right) && keepsSign(left);
+                case MUL -> right instanceof ConstantFunction(float factor) && factor > 1e-6F && keepsSign(left)
+                        || left instanceof ConstantFunction(float scale) && scale > 1e-6F && keepsSign(right);
+                default -> false;
+            };
+            default -> false;
+        };
+    }
+
+    /** Whether {@link #finalDensity} is above zero: the block is solid. */
+    public boolean solid(double interpolated, int x, int y, int z) {
+        return interpolatedSign && Math.abs(interpolated) > SIGN_LIMIT ? interpolated > 0
+                : finalDensity(interpolated, x, y, z) > 0;
+    }
+
+    /** Below this the squeezing may round a density to zero. */
+    private static final double SIGN_LIMIT = 1e-30;
+
     /** Interpolated values at cell corners, see {@link #blockDensity}. */
     @FunctionalInterface
     public interface CornerSource {
@@ -310,7 +371,7 @@ public final class SurfaceSampler {
         @Nullable
         final DensitySampler.Bound finalFromProbe = SurfaceSampler.this.finalFromProbe == null ? null
                 : randomState.getSampler(SurfaceSampler.this.finalFromProbe).bind(context);
-        final BiomeResolver biomes = biomeSource.createResolver(randomState.createClimateSampler(context));
+        final BiomeLookup biomes = new BiomeLookup(biomeSource, randomState.createClimateSampler(context), biomeIndex);
     }
 
     /** What one thread's {@link Probe} answers. */
@@ -395,12 +456,12 @@ public final class SurfaceSampler {
 
     /** Biome of a quart (4x4x4 blocks), as chunk generation stores it. */
     public Holder<Biome> noiseBiome(int quartX, int quartY, int quartZ) {
-        return noises.get().biomes.getNoiseBiome(quartX, quartY, quartZ);
+        return noises.get().biomes.at(quartX, quartY, quartZ);
     }
 
     /** Biome at the given block, sampled the way chunk generation does. */
     public Holder<Biome> biome(int x, int y, int z) {
-        return noises.get().biomes.getNoiseBiome(QuartPos.fromBlock(x), QuartPos.fromBlock(y), QuartPos.fromBlock(z));
+        return noiseBiome(QuartPos.fromBlock(x), QuartPos.fromBlock(y), QuartPos.fromBlock(z));
     }
 
     /** First non-solid Y between a solid cell corner {@code lowY} and the non-solid corner above it. */

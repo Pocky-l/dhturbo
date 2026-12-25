@@ -2,8 +2,11 @@ package com.pockyl.dhturbo.surface;
 
 import it.unimi.dsi.fastutil.longs.Long2IntMap;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
+import net.minecraft.core.QuartPos;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.biome.Biome;
@@ -19,13 +22,13 @@ import net.minecraft.world.level.levelgen.XoroshiroRandomSource;
 import net.minecraft.world.level.levelgen.feature.LakeFeature;
 import net.minecraft.world.level.levelgen.placement.HeightmapPlacement;
 import net.minecraft.world.level.levelgen.placement.PlacedFeature;
-
-import com.pockyl.dhturbo.world.version.WorldgenApi;
+import net.minecraft.world.level.levelgen.placement.PlacementContext;
 
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 
 /**
  * Surface lakes (vanilla: lava lakes, one in ~200 chunks) exactly where the game puts them, without generating chunks.
@@ -137,9 +140,12 @@ public final class RealLakes {
         BlockPos origin = new BlockPos(blockX, sampler.minY(), blockZ);
         for (SurfaceLake lake : lakes) {
             random.setFeatureSeed(decorationSeed, lake.index, STEP);
-            // In vanilla's order: modifiers and the feature draw from the random in turn.
-            WorldgenApi.placements(lake.placed, level.view, generator, random, origin,
-                    pos -> place(level, random, pos, lake.config, minX, minZ, spacing, width, columns, any));
+            PlacementContext context = new PlacementContext(level.view, generator, Optional.of(lake.placed));
+            // Depth first, like vanilla: modifiers and the feature draw from the random in turn.
+            level.placements().place(lake.placed, context, random, origin, pos -> {
+                place(level, random, pos, lake.config, minX, minZ, spacing, width, columns, any);
+                return true;
+            });
         }
     }
 
@@ -173,6 +179,11 @@ public final class RealLakes {
             }
         }
         BlockState fluid = config.fluid().value().getState(level.view, random, base);
+        java.util.function.Consumer<Placed> listener = onPlaced;
+        if (listener == null && !shows(level, base, shape, minX, minZ, spacing, width)) {
+            // Between the columns of a wide tile, or outside of it: the checks below cost far more than all of the above.
+            return;
+        }
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
         List<int[]> shell = new ArrayList<>();
         for (int x = 0; x < 16; x++) {
@@ -201,7 +212,6 @@ public final class RealLakes {
         if (caves != null && checkCarvers && caves.opens(base, shell)) {
             return;
         }
-        java.util.function.Consumer<Placed> listener = onPlaced;
         if (listener != null) {
             listener.accept(new Placed(base, shape));
         }
@@ -239,6 +249,29 @@ public final class RealLakes {
         }
     }
 
+    /** Whether the lake would put fluid into a column of the tile. */
+    private static boolean shows(VirtualLevel level, BlockPos base, boolean[] shape, int minX, int minZ, int spacing, int width) {
+        int size = width * spacing;
+        for (int x = 1; x < 15; x++) {
+            int blockX = base.getX() + x;
+            if (blockX < minX || blockX >= minX + size || Math.floorMod(blockX - minX, spacing) != 0) {
+                continue;
+            }
+            for (int z = 1; z < 15; z++) {
+                int blockZ = base.getZ() + z;
+                if (blockZ < minZ || blockZ >= minZ + size || Math.floorMod(blockZ - minZ, spacing) != 0) {
+                    continue;
+                }
+                int column = (x * 16 + z) * 8;
+                if ((shape[column] || shape[column + 1] || shape[column + 2] || shape[column + 3])
+                        && !level.blockState(blockX, base.getY() + 8, blockZ).isSolid()) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     private static boolean touches(boolean[] shape, int x, int y, int z) {
         return x < 15 && shape[((x + 1) * 16 + z) * 8 + y]
                 || x > 0 && shape[((x - 1) * 16 + z) * 8 + y]
@@ -251,6 +284,8 @@ public final class RealLakes {
     /** Terrain from the sampler: heights on a 4-block lattice, interpolated in between; cached per row of chunks. */
     private final class Heights implements VirtualLevel.Terrain {
         private final Long2IntMap lattice = new Long2IntOpenHashMap();
+        /** Biomes per quart: some mods try dozens of lakes in every chunk, and nearly all end at the biome filter. */
+        private final Long2ObjectMap<Holder<Biome>> biomes = new Long2ObjectOpenHashMap<>();
         private int hint = sampler.seaLevel();
 
         private int corner(int x, int z) {
@@ -283,7 +318,16 @@ public final class RealLakes {
 
         @Override
         public Holder<Biome> biome(int x, int y, int z) {
-            return sampler.biome(x, y, z);
+            int quartX = QuartPos.fromBlock(x);
+            int quartY = QuartPos.fromBlock(y);
+            int quartZ = QuartPos.fromBlock(z);
+            long key = BlockPos.asLong(quartX, quartY, quartZ);
+            Holder<Biome> biome = biomes.get(key);
+            if (biome == null) {
+                biome = sampler.noiseBiome(quartX, quartY, quartZ);
+                biomes.put(key, biome);
+            }
+            return biome;
         }
     }
 }

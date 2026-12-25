@@ -26,6 +26,11 @@ import java.util.concurrent.ConcurrentHashMap;
 public record BiomeLook(BlockState top, BlockState underwater, @Nullable Tree tree, double treeCoverage) {
     private static final Map<Holder<Biome>, BiomeLook> CACHE = new ConcurrentHashMap<>();
 
+    /** The world is closed: its biomes, and with them all of its registries, must not stay in memory. */
+    public static void forget() {
+        CACHE.clear();
+    }
+
     /** Silhouette of a crown, see {@link FakeTrees#crown}. */
     public enum Shape {
         /** Ellipsoid crown on a trunk: oak, birch. */

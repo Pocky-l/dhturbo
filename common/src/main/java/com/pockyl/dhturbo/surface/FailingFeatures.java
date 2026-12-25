@@ -17,7 +17,7 @@ import org.jetbrains.annotations.Nullable;
  * worked there is left out after a few tries instead of failing in every chunk of the horizon, and in patches of
  * flowers or grass for every try; one that has placed something there is kept, and only its failed spots stay empty.
  */
-final class FailingFeatures {
+public final class FailingFeatures {
     /** Failures before a feature that never placed anything on the virtual level is left out. */
     static final int TRIES = 8;
     private static final int MAX_REPORTS = 20;
@@ -30,6 +30,11 @@ final class FailingFeatures {
     private static int reports;
 
     private FailingFeatures() {
+    }
+
+    /** The world is closed: its features must not stay in memory. */
+    public static void forget() {
+        known = Reference2ObjectMaps.emptyMap();
     }
 
     /** What is known about a feature that failed; racy counts are fine, they only decide when to give up. */

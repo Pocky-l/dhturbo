@@ -4,6 +4,27 @@ All notable changes to this mod are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.7.0] - Unreleased
+### Added
+- Support for [Distant Horizons](https://www.curseforge.com/minecraft/mc-mods/distant-horizons) 3.5.
+- `generator` setting: this mod, the Distant Horizons generator, or no new distant terrain at all. It replaces `enabled` (idea: Creeper531, [#12](https://github.com/Pocky-l/dhturbo/issues/12)).
+- `trust_server_terrain` setting: generate distant terrain on a server even when its terrain differs from your game's ([#17](https://github.com/Pocky-l/dhturbo/issues/17)).
+### Changed
+- The game stays much smoother while distant terrain loads after joining a world or teleporting.
+- Distant terrain takes far less processor time.
+- With automatic `threads`, the generator steps back while frames, server ticks or memory suffer.
+- After a long teleport the view fills with terrain several times sooner.
+- Distant villages and other structures come out the same every time a world is drawn.
+- Distant Horizons no longer keeps a CPU core busy just waiting while chunks load, and reserves up to 90 MB less memory.
+### Fixed
+- Huge blocks no longer replace finished distant terrain after a teleport, and the terrain no longer disappears and comes back.
+- Holes no longer stay in the distance after flying fast.
+- Worlds you left stayed partly in memory until the game was closed.
+- Leaving a world while distant terrain was still loading froze the game for five seconds.
+- Servers with compatible mods no longer leave players without distant terrain because of small differences in settings (thanks to Savroo, [#17](https://github.com/Pocky-l/dhturbo/issues/17)).
+- The generator could freeze for good on ore-like features of some mods.
+- On a server, the log no longer gets a report every ten seconds while distant terrain loads.
+
 ## [1.6.8] - 2026-12-20
 ### Fixed
 - With [Structure Essentials](https://www.curseforge.com/minecraft/mc-mods/structure-essentials), the log no longer fills with millions of warnings while distant terrain is drawn (thanks to ARL0CKE, [#16](https://github.com/Pocky-l/dhturbo/issues/16)).

@@ -39,6 +39,11 @@ final class CaveStripper implements DfRewriteRule {
         return function.rewriteChildren(this);
     }
 
+    /** Whether the function is what a removed cave became. */
+    static boolean solid(DensityFunction function) {
+        return function == SOLID;
+    }
+
     private static boolean isCave(Holder<DensityFunction> holder) {
         return holder.unwrapKey().filter(key -> key.identifier().getPath().contains("caves/")).isPresent();
     }

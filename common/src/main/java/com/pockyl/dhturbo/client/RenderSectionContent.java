@@ -10,4 +10,7 @@ public interface RenderSectionContent {
 
     /** Built empty although its terrain is generated: void, as around the End islands. */
     boolean dhturbo$generatedEmpty();
+
+    /** Every column had data when it was built. DH fills coarse sections from finer ones, so they can have a corner only. */
+    boolean dhturbo$complete();
 }
