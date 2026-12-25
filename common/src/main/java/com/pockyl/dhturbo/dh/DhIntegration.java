@@ -51,6 +51,7 @@ public final class DhIntegration {
 
     public static void register() {
         Platform.INSTANCE.onRegisterCommands(RegenerateCommand::register);
+        Platform.INSTANCE.onServerStopped(TurboWorldGenerator::serverStopped);
         DhApi.events.bind(DhApiLevelLoadEvent.class, new DhApiLevelLoadEvent() {
             @Override
             public void onLevelLoad(DhApiEventParam<EventParam> event) {

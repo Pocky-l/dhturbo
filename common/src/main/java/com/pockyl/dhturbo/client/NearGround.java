@@ -22,6 +22,8 @@ public final class NearGround {
     /** A chunk of overlap so that no gap opens. */
     private static final int OVERLAP_BLOCKS = 16;
 
+    private static final float ALL_LOADED = Float.MAX_VALUE;
+
     private static volatile long started;
     private static volatile boolean waiting;
     /** Render thread only, from here on. */
@@ -49,7 +51,7 @@ public final class NearGround {
         long start = started;
         if (session != start) {
             session = start;
-            if (free(wanted) >= wanted) {
+            if (free() == ALL_LOADED) {
                 // Back where everything is still loaded.
                 waiting = false;
                 return wanted;
@@ -65,7 +67,7 @@ public final class NearGround {
         }
         if (checked == 0 || now - checked > CHECK_NANOS) {
             checked = now;
-            float free = free(wanted);
+            float free = free();
             if (free != next) {
                 // Closer at once, farther only when the new chunks had time to show.
                 distance = Math.min(distance, free);
@@ -73,7 +75,7 @@ public final class NearGround {
                 nextSince = now;
             } else if (now - nextSince > BUILD_NANOS) {
                 distance = next;
-                if (next >= wanted) {
+                if (next == ALL_LOADED) {
                     waiting = false;
                 }
             }
@@ -81,8 +83,11 @@ public final class NearGround {
         return Math.min(wanted, distance);
     }
 
-    /** The radius around the player with no chunk missing in it, less a margin; at least what is wanted when all are there. */
-    private static float free(float wanted) {
+    /**
+     * How far distant terrain may stay away so that it still covers the nearest missing chunk. What DH wants plays no part:
+     * it is much less for the first seconds after a teleport, and the wait would end with chunks still missing farther out.
+     */
+    private static float free() {
         Minecraft minecraft = Minecraft.getInstance();
         ClientLevel level = minecraft.level;
         LocalPlayer player = minecraft.player;
@@ -91,20 +96,19 @@ public final class NearGround {
         }
         int centerX = player.getBlockX() >> 4;
         int centerZ = player.getBlockZ() >> 4;
-        int radius = (int) Math.ceil(((wanted + ADDED_BLOCKS) * SOLID + OVERLAP_BLOCKS) / 16);
         // The game leaves out the corners of the square: rings beyond this never have all their chunks.
-        radius = Math.min(radius, minecraft.options.getEffectiveRenderDistance() * 7 / 10 + 1);
+        int radius = minecraft.options.getEffectiveRenderDistance() * 7 / 10 + 1;
         for (int ring = 0; ring <= radius; ring++) {
             for (int x = -ring; x <= ring; x++) {
                 // Only the outline: whole rows at both ends, two chunks in between.
                 int step = Math.abs(x) == ring ? 1 : Math.max(1, 2 * ring);
                 for (int z = -ring; z <= ring; z += step) {
                     if (!level.getChunkSource().hasChunk(centerX + x, centerZ + z)) {
-                        return Math.min(wanted, Math.max(1, (ring * 16 - OVERLAP_BLOCKS) / SOLID - ADDED_BLOCKS));
+                        return Math.max(1, (ring * 16 - OVERLAP_BLOCKS) / SOLID - ADDED_BLOCKS);
                     }
                 }
             }
         }
-        return wanted;
+        return ALL_LOADED;
     }
 }

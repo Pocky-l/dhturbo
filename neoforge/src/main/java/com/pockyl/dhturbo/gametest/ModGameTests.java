@@ -67,6 +67,7 @@ import com.pockyl.dhturbo.bench.SurfaceBenchmark;
 import com.pockyl.dhturbo.dh.ExactGate;
 import com.pockyl.dhturbo.dh.HeapPressure;
 import com.pockyl.dhturbo.dh.HorizonFill;
+import com.pockyl.dhturbo.dh.WorkerPool;
 import com.pockyl.dhturbo.dh.LoadGovernor;
 import com.pockyl.dhturbo.dh.TileGate;
 import com.pockyl.dhturbo.dh.TurboActivity;
@@ -388,6 +389,52 @@ public final class ModGameTests {
         }
         helper.assertTrue(governor.limit() == 2, "from the 4 allowed to 2, not to " + governor.limit());
         helper.succeed();
+    }
+
+    /** Tiles that still wait when the workers are closed are made by the last of those, not lost, even after a broken one. */
+    @GameTest(template = "empty")
+    public static void waitingTilesAreMadeAfterClosing(GameTestHelper helper) {
+        ForkJoinPool pool = new ForkJoinPool(2);
+        TileGate gate = new TileGate(pool, () -> 1);
+        CountDownLatch closed = new CountDownLatch(1);
+        AtomicInteger made = new AtomicInteger();
+        for (int i = 0; i < 6; i++) {
+            int tile = i;
+            gate.execute(() -> {
+                try {
+                    closed.await();
+                } catch (InterruptedException e) {
+                    throw new IllegalStateException(e);
+                }
+                made.incrementAndGet();
+                if (tile == 2) {
+                    throw new IllegalStateException("a broken tile");
+                }
+            });
+        }
+        try {
+            // The other worker has put the rest aside by the time it is idle.
+            while (pool.getQueuedSubmissionCount() > 0 || pool.getActiveThreadCount() > 1) {
+                Thread.sleep(5);
+            }
+            pool.shutdown();
+            closed.countDown();
+            helper.assertTrue(pool.awaitTermination(5, TimeUnit.SECONDS), "The workers never ended");
+        } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+        }
+        helper.assertTrue(made.get() == 6 && gate.running() == 0, made.get() + " of 6 tiles, still running " + gate.running());
+        helper.succeed();
+    }
+
+    /** Threads of a closed world end, or they keep its generator in memory; the next world gets new ones. */
+    @GameTest(template = "empty")
+    public static void closedWorldsThreadsEnd(GameTestHelper helper) {
+        Thread old = WorkerPool.get().submit(Thread::currentThread).join();
+        WorkerPool.retire();
+        Thread fresh = WorkerPool.get().submit(Thread::currentThread).join();
+        helper.assertTrue(fresh != old, "a new thread for the next world");
+        helper.succeedWhen(() -> helper.assertFalse(old.isAlive(), "the old thread is still there"));
     }
 
     /** A fill counts while its tree is in use, and every fill ends once. */

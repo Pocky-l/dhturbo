@@ -17,6 +17,7 @@ import com.pockyl.dhturbo.DhTurbo;
 import com.pockyl.dhturbo.dh.DhIntegration;
 import com.pockyl.dhturbo.dh.LodTileWriter;
 import com.pockyl.dhturbo.dh.WorkerPool;
+import com.pockyl.dhturbo.platform.Platform;
 import com.pockyl.dhturbo.surface.ColumnBuilder;
 import com.pockyl.dhturbo.surface.NoiseBinder;
 import com.pockyl.dhturbo.surface.ProfileTerrain;
@@ -24,6 +25,7 @@ import com.pockyl.dhturbo.surface.SurfaceSampler;
 import com.pockyl.dhturbo.surface.TerrainCheck;
 import com.pockyl.dhturbo.world.LevelGenInfo;
 import com.pockyl.dhturbo.world.ReceivedWorldgen;
+import com.pockyl.dhturbo.world.TerrainSupport;
 import com.pockyl.dhturbo.world.WorldgenLoader;
 
 import org.jetbrains.annotations.Nullable;
@@ -49,6 +51,10 @@ public final class ClientGeneration {
         ReceivedWorldgen.set(null);
         WRITERS.values().forEach(writer -> writer.thenAccept(built -> built.ifPresent(LodTileWriter::close)));
         WRITERS.clear();
+        TerrainSupport.forgetWorld();
+        if (Platform.INSTANCE.currentServer() == null) {
+            WorkerPool.retire();
+        }
     }
 
     /** Whether DH Turbo generates this multiplayer level on the client right now. */
@@ -70,7 +76,7 @@ public final class ClientGeneration {
         }
         long seed = ReceivedWorldgen.seed();
         CompletableFuture<Optional<LodTileWriter>> writer = WRITERS.computeIfAbsent(info,
-                key -> CompletableFuture.supplyAsync(() -> build(level, clientLevel, key, seed), WorkerPool.get()));
+                key -> CompletableFuture.supplyAsync(() -> build(level, clientLevel, key, seed), WorkerPool::execute));
         return writer.isDone() ? writer.join().orElse(null) : null;
     }
 

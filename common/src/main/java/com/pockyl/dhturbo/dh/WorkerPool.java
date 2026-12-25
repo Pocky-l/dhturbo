@@ -1,41 +1,56 @@
 package com.pockyl.dhturbo.dh;
 
 import com.pockyl.dhturbo.Config;
+import com.pockyl.dhturbo.world.TerrainSupport;
 
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.ForkJoinWorkerThread;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Threads of the generator. A fork-join pool, so a tile task can split itself into bands and wait for them without
- * blocking a worker. Created on first use and kept for the whole game session (daemon threads).
+ * blocking a worker. Created on first use and kept until the world is closed (daemon threads).
  */
 public final class WorkerPool {
     /** Below the render and server threads: distant terrain may wait, the game must not stutter. */
     private static final int WORKER_PRIORITY = Thread.NORM_PRIORITY - 2;
 
-    private static volatile ForkJoinPool pool;
+    private static volatile Workers workers;
     private static volatile ForkJoinPool background;
-    /** Tiles go through here: {@link GameLoad} says how many may run at once. */
-    private static final TileGate TILES = new TileGate(task -> get().execute(task), GameLoad::tiles);
+    /** Tiles started by workers of worlds closed since. */
+    private static volatile long startedBefore;
     private static final Set<Thread> WORKERS = ConcurrentHashMap.newKeySet();
     private static volatile int workerPriority = WORKER_PRIORITY;
     private static volatile boolean urgent;
+
+    /**
+     * The threads of one world. Tiles go through the gate: {@link GameLoad} says how many may run at once. Each pool has its
+     * own, or tiles of a closed world that still wait would move on to the next world's threads.
+     */
+    private record Workers(ForkJoinPool pool, TileGate tiles) {
+    }
 
     private WorkerPool() {
     }
 
     public static ForkJoinPool get() {
-        ForkJoinPool current = pool;
+        return workers().pool;
+    }
+
+    private static Workers workers() {
+        Workers current = workers;
         if (current == null) {
             synchronized (WorkerPool.class) {
-                current = pool;
+                current = workers;
                 if (current == null) {
-                    current = create(Config.threadCount());
-                    pool = current;
+                    ForkJoinPool pool = create(Config.threadCount());
+                    current = new Workers(pool, new TileGate(pool, GameLoad::tiles));
+                    workers = current;
                 }
             }
         }
@@ -44,23 +59,78 @@ public final class WorkerPool {
 
     /** Runs tiles on the workers, as many at once as the game can bear. */
     public static Executor tiles() {
-        return TILES::execute;
+        return task -> {
+            try {
+                workers().tiles.execute(task);
+            } catch (RejectedExecutionException e) {
+                // Closed in between: the new ones take it.
+                workers().tiles.execute(task);
+            }
+        };
+    }
+
+    /**
+     * The world is closed: the next one gets new threads. The old ones keep parts of the old world's generator in their
+     * thread locals; they finish what they have and end.
+     */
+    public static void retire() {
+        Workers old;
+        ForkJoinPool oldBackground;
+        synchronized (WorkerPool.class) {
+            old = workers;
+            oldBackground = background;
+            if (old != null) {
+                startedBefore += old.tiles.started();
+            }
+            workers = null;
+            background = null;
+        }
+        if (oldBackground != null) {
+            oldBackground.shutdown();
+        }
+        if (old == null) {
+            return;
+        }
+        old.pool.shutdown();
+        // Its last tiles may put biomes of the old world back into the caches.
+        Thread cleaner = new Thread(() -> {
+            try {
+                if (old.pool.awaitTermination(1, TimeUnit.MINUTES)) {
+                    TerrainSupport.forgetWorld();
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }, "DH Turbo Cleaner");
+        cleaner.setDaemon(true);
+        cleaner.start();
+    }
+
+    /** Runs a task on the workers, on the new ones if the old were closed in between. */
+    public static void execute(Runnable task) {
+        try {
+            get().execute(task);
+        } catch (RejectedExecutionException e) {
+            get().execute(task);
+        }
     }
 
     /** Tiles started so far. */
     static long started() {
-        return TILES.started();
+        Workers current = workers;
+        return startedBefore + (current == null ? 0 : current.tiles.started());
     }
 
     /** Whether tiles or exact terrain are made now. */
     static boolean working() {
         ForkJoinPool exact = background;
-        return TILES.running() > 0 || exact != null && exact.getActiveThreadCount() > 0;
+        return running() > 0 || exact != null && exact.getActiveThreadCount() > 0;
     }
 
     /** Tiles running now. */
     static int running() {
-        return TILES.running();
+        Workers current = workers;
+        return current == null ? 0 : current.tiles.running();
     }
 
     /**

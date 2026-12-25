@@ -10,7 +10,10 @@ import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
 
 import com.pockyl.dhturbo.DhTurbo;
 import com.pockyl.dhturbo.platform.Platform;
+import com.pockyl.dhturbo.surface.BiomeLook;
 import com.pockyl.dhturbo.surface.ColumnBuilder;
+import com.pockyl.dhturbo.surface.FailingFeatures;
+import com.pockyl.dhturbo.surface.GroundCover;
 import com.pockyl.dhturbo.surface.ProfileTerrain;
 import com.pockyl.dhturbo.surface.SurfaceSampler;
 import com.pockyl.dhturbo.surface.TerrainCheck;
@@ -52,8 +55,16 @@ public final class TerrainSupport {
         Platform.INSTANCE.onServerStopped(() -> {
             LEFT_TO_DH.clear();
             CLIENT_VERDICTS.clear();
+            forgetWorld();
         });
         Platform.INSTANCE.onPlayerJoined(TerrainSupport::tellHost);
+    }
+
+    /** Lets go of what is kept per biome and feature: every world has its own, even the same world opened again. */
+    public static void forgetWorld() {
+        BiomeLook.forget();
+        GroundCover.forget();
+        FailingFeatures.forget();
     }
 
     /** Whoever runs the world hears why its distance looks different, without reading the log. */

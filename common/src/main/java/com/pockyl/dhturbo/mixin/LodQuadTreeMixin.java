@@ -29,6 +29,7 @@ import com.pockyl.dhturbo.client.EmptySectionQueue;
 import com.pockyl.dhturbo.client.NearGround;
 import com.pockyl.dhturbo.client.RenderSectionContent;
 import com.pockyl.dhturbo.dh.DhIntegration;
+import com.pockyl.dhturbo.dh.GateReport;
 import com.pockyl.dhturbo.dh.HorizonFill;
 
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
@@ -192,6 +193,9 @@ abstract class LodQuadTreeMixin {
                 dhturbo$startOver();
             }
             dhturbo$findShown();
+            if (DhTurbo.DEBUG && dhturbo$drawn) {
+                GateReport.update(this);
+            }
         } catch (Throwable e) {
             dhturbo$drawn = false;
             dhturbo$fail(e);

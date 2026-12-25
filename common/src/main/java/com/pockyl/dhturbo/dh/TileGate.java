@@ -2,6 +2,7 @@ package com.pockyl.dhturbo.dh;
 
 import java.util.ArrayDeque;
 import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.function.IntSupplier;
 
 /**
@@ -48,30 +49,50 @@ public final class TileGate {
         run();
     }
 
-    /** Runs one waiting tile; this thread counts as running. */
+    /** Runs one waiting tile; this thread counts as running. Once the workers are closed it also runs what is left. */
     private void run() {
-        Runnable tile;
-        synchronized (this) {
-            tile = waiting.poll();
-            if (tile == null) {
-                running--;
-                return;
-            }
-            started++;
-        }
-        try {
-            tile.run();
-        } finally {
-            int allowed = Math.max(1, limit.getAsInt());
-            int start;
+        RuntimeException failed = null;
+        int here = 1;
+        while (here > 0) {
+            Runnable tile;
             synchronized (this) {
-                running--;
-                start = Math.min(waiting.size(), allowed - running);
-                running += Math.max(0, start);
+                tile = waiting.poll();
+                if (tile == null) {
+                    running -= here;
+                    break;
+                }
+                started++;
             }
-            for (int i = 0; i < start; i++) {
-                workers.execute(this::run);
+            try {
+                tile.run();
+            } catch (RuntimeException e) {
+                failed = e;
+            } finally {
+                here += startOthers() - 1;
             }
         }
+        if (failed != null) {
+            throw failed;
+        }
+    }
+
+    /** A tile ended. @return how many of the tiles to start now the workers refused, because they were closed */
+    private int startOthers() {
+        int allowed = Math.max(1, limit.getAsInt());
+        int start;
+        synchronized (this) {
+            running--;
+            start = Math.max(0, Math.min(waiting.size(), allowed - running));
+            running += start;
+        }
+        int refused = 0;
+        for (int i = 0; i < start; i++) {
+            try {
+                workers.execute(this::run);
+            } catch (RejectedExecutionException e) {
+                refused++;
+            }
+        }
+        return refused;
     }
 }

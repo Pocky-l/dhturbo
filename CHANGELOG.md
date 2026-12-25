@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - Distant terrain is generated much faster in the Overworld, the Nether and the End, and takes far less processor time and memory.
 - With automatic `threads`, the generator steps back while frames, server ticks or memory suffer, so weaker PCs stay smoother while the view fills.
+- Fixed a memory leak: worlds you left stayed partly in memory until the game was closed.
 - Entering a world and teleporting put less load on the PC: Distant Horizons gets fewer threads for the first seconds, and its uploads take less of each frame.
 - Once the whole view is on screen, distant terrain gets finer with half the workers and shorter uploads, so the game stays smoother meanwhile.
 - After a long teleport the view fills with terrain several times sooner.
