@@ -1,5 +1,7 @@
 package com.pockyl.dhturbo.surface;
 
+import net.minecraft.core.QuartPos;
+import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.world.level.LevelHeightAccessor;
 import net.minecraft.world.level.NoiseColumn;
 import net.minecraft.world.level.block.state.BlockState;
@@ -11,6 +13,8 @@ import net.minecraft.world.level.levelgen.RandomState;
 import org.jetbrains.annotations.Nullable;
 
 import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.Random;
 import java.util.Set;
@@ -36,6 +40,8 @@ public final class TerrainCheck {
     /** Profiled worlds: every this many blocks of a column are compared. */
     private static final int PROFILE_STEP = 4;
     private static final int PROFILE_COLUMNS = 12;
+    /** More values than any level has at the checked places: a limit for what a client reads from the network. */
+    private static final int MAX_VALUES = 65_536;
     /** {@code fillFromNoise}, also by the names the game runs with outside development: Forge 1.20.1's and Fabric's. */
     private static final Set<String> FILL_METHODS = Set.of("fillFromNoise", "m_213974_", "method_12088");
 
@@ -88,42 +94,95 @@ public final class TerrainCheck {
 
     public static Result run(SurfaceSampler sampler, @Nullable ProfileTerrain profile, ChunkGenerator real,
                              RandomState realState, LevelHeightAccessor heights, long seed) {
-        Random random = new Random(seed ^ 0x7E44A1CL);
-        if (profile != null) {
-            return profiles(profile, real, realState, heights, random);
-        }
-        int agreeing = 0;
-        for (int i = 0; i < COLUMNS; i++) {
-            int x = random.nextInt(2 * RANGE) - RANGE;
-            int z = random.nextInt(2 * RANGE) - RANGE;
-            int ours = sampler.surfaceHeight(x, z, sampler.seaLevel());
-            int theirs = real.getBaseHeight(x, z, Heightmap.Types.OCEAN_FLOOR_WG, heights, realState);
-            if (Math.abs(ours - theirs) <= HEIGHT_TOLERANCE) {
-                agreeing++;
-            }
-        }
-        return Result.of(agreeing, COLUMNS, "heights");
+        return compare(sampler, profile, reference(sampler.minY(), sampler.maxY(), profile != null, real, realState, heights,
+                seed), seed);
     }
 
-    /** Worlds without a single surface: solid or open, block by block, over whole columns. */
-    private static Result profiles(ProfileTerrain profile, ChunkGenerator real, RandomState realState,
-                                   LevelHeightAccessor heights, Random random) {
-        ProfileTerrain.Columns ours = profile.columns();
-        int agreeing = 0;
-        int compared = 0;
-        for (int i = 0; i < PROFILE_COLUMNS; i++) {
+    /**
+     * What a level's own generator answers at the checked places, small enough to send to a client: ground heights, or
+     * for worlds without a single surface 1 and 0 for solid and open blocks; and the biome of every checked column.
+     */
+    public record Reference(boolean profiled, List<Integer> terrain, List<String> biomes) {
+        public void write(FriendlyByteBuf buffer) {
+            buffer.writeBoolean(profiled);
+            buffer.writeCollection(terrain, FriendlyByteBuf::writeVarInt);
+            buffer.writeCollection(biomes, FriendlyByteBuf::writeUtf);
+        }
+
+        public static Reference read(FriendlyByteBuf buffer) {
+            return new Reference(buffer.readBoolean(),
+                    buffer.readCollection(FriendlyByteBuf.limitValue(ArrayList::new, MAX_VALUES), FriendlyByteBuf::readVarInt),
+                    buffer.readCollection(FriendlyByteBuf.limitValue(ArrayList::new, MAX_VALUES), FriendlyByteBuf::readUtf));
+        }
+    }
+
+    /** Asks the level's generator at the checked places; {@code minY} and {@code maxY} are those of its noise. */
+    public static Reference reference(int minY, int maxY, boolean profiled, ChunkGenerator real, RandomState realState,
+                                      LevelHeightAccessor heights, long seed) {
+        Random random = random(seed);
+        List<Integer> terrain = new ArrayList<>();
+        List<String> biomes = new ArrayList<>();
+        for (int i = 0; i < (profiled ? PROFILE_COLUMNS : COLUMNS); i++) {
             int x = random.nextInt(2 * RANGE) - RANGE;
             int z = random.nextInt(2 * RANGE) - RANGE;
-            NoiseColumn column = real.getBaseColumn(x, z, heights, realState);
-            for (int y = profile.minY(); y < profile.minY() + profile.height(); y += PROFILE_STEP) {
-                BlockState state = column.getBlock(y);
-                boolean solid = !state.isAir() && state.getFluidState().isEmpty();
-                if (solid == ours.solid(x, y, z)) {
+            int biomeY = real.getSeaLevel();
+            if (profiled) {
+                NoiseColumn column = real.getBaseColumn(x, z, heights, realState);
+                for (int y = minY; y < maxY; y += PROFILE_STEP) {
+                    BlockState state = column.getBlock(y);
+                    terrain.add(!state.isAir() && state.getFluidState().isEmpty() ? 1 : 0);
+                }
+            } else {
+                int height = real.getBaseHeight(x, z, Heightmap.Types.OCEAN_FLOOR_WG, heights, realState);
+                terrain.add(height);
+                biomeY = Math.max(biomeY, height);
+            }
+            biomes.add(real.getBiomeSource().getNoiseBiome(QuartPos.fromBlock(x), QuartPos.fromBlock(biomeY),
+                    QuartPos.fromBlock(z), realState.sampler()).unwrapKey().map(key -> key.location().toString()).orElse(""));
+        }
+        return new Reference(profiled, terrain, biomes);
+    }
+
+    /** Compares our terrain with the generator's answers for the same seed. */
+    public static Result compare(SurfaceSampler sampler, @Nullable ProfileTerrain profile, Reference reference, long seed) {
+        if (reference.profiled() != (profile != null)) {
+            return Result.of(0, 1, "kinds of terrain");
+        }
+        Random random = random(seed);
+        ProfileTerrain.Columns ours = profile != null ? profile.columns() : null;
+        int agreeing = 0;
+        int compared = 0;
+        int sameBiomes = 0;
+        for (int i = 0; i < reference.biomes().size(); i++) {
+            int x = random.nextInt(2 * RANGE) - RANGE;
+            int z = random.nextInt(2 * RANGE) - RANGE;
+            int biomeY = sampler.seaLevel();
+            if (ours != null) {
+                for (int y = profile.minY(); y < profile.minY() + profile.height(); y += PROFILE_STEP) {
+                    if (compared < reference.terrain().size() && (reference.terrain().get(compared) == 1) == ours.solid(x, y, z)) {
+                        agreeing++;
+                    }
+                    compared++;
+                }
+            } else {
+                int theirs = i < reference.terrain().size() ? reference.terrain().get(i) : Integer.MIN_VALUE / 2;
+                if (Math.abs(sampler.surfaceHeight(x, z, sampler.seaLevel()) - theirs) <= HEIGHT_TOLERANCE) {
                     agreeing++;
                 }
+                biomeY = Math.max(biomeY, theirs);
                 compared++;
             }
+            String biome = sampler.biome(x, biomeY, z).unwrapKey().map(key -> key.location().toString()).orElse("");
+            if (biome.equals(reference.biomes().get(i))) {
+                sameBiomes++;
+            }
         }
-        return Result.of(agreeing, compared, "blocks");
+        Result terrain = Result.of(agreeing, compared, ours != null ? "blocks" : "heights");
+        Result biomes = Result.of(sameBiomes, reference.biomes().size(), "biomes");
+        return terrain.passed() && !biomes.passed() ? biomes : terrain;
+    }
+
+    private static Random random(long seed) {
+        return new Random(seed ^ 0x7E44A1CL);
     }
 }

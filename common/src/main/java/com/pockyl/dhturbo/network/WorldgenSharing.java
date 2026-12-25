@@ -1,19 +1,24 @@
 package com.pockyl.dhturbo.network;
 
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.Level;
 
 import com.pockyl.dhturbo.Config;
 import com.pockyl.dhturbo.DhTurbo;
 import com.pockyl.dhturbo.dh.DhIntegration;
 import com.pockyl.dhturbo.platform.Platform;
+import com.pockyl.dhturbo.surface.TerrainCheck;
 import com.pockyl.dhturbo.world.LevelGenInfo;
 import com.pockyl.dhturbo.world.ReceivedWorldgen;
 import com.pockyl.dhturbo.world.TerrainSupport;
 import com.pockyl.dhturbo.world.version.PlayerApi;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /** Sends players the world generation info when they join, if the server needs it and allows it (see {@link #shares}). */
 public final class WorldgenSharing {
@@ -22,6 +27,11 @@ public final class WorldgenSharing {
 
     public static void register() {
         Platform.INSTANCE.onPlayerJoined(WorldgenSharing::playerJoined);
+    }
+
+    /** On the client, just before the info. */
+    public static void received(TerrainSamplesPayload payload) {
+        ReceivedWorldgen.samples(payload.levels());
     }
 
     /** On the client, when the info arrives. */
@@ -50,13 +60,19 @@ public final class WorldgenSharing {
             return;
         }
         List<LevelGenInfo> levels = new ArrayList<>();
+        Map<ResourceKey<Level>, TerrainCheck.Reference> samples = new HashMap<>();
         for (ServerLevel level : PlayerApi.server(player).getAllLevels()) {
             // Levels whose terrain a client cannot rebuild from the noise settings alone stay with Distant Horizons.
-            if (TerrainSupport.clientProblem(level).isEmpty()) {
+            TerrainSupport.ClientVerdict verdict = TerrainSupport.clientVerdict(level);
+            if (verdict.problem().isEmpty()) {
                 LevelGenInfo.of(level).ifPresent(levels::add);
+                samples.put(level.dimension(), verdict.reference());
             }
         }
         if (!levels.isEmpty()) {
+            if (Platform.INSTANCE.hasSamplesChannel(player)) {
+                Platform.INSTANCE.send(player, new TerrainSamplesPayload(samples));
+            }
             Platform.INSTANCE.send(player, new WorldgenInfoPayload(PlayerApi.server(player).overworld().getSeed(), levels));
         }
     }

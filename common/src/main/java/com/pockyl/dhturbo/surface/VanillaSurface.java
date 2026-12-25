@@ -1,6 +1,5 @@
 package com.pockyl.dhturbo.surface;
 
-import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.Registry;
@@ -27,7 +26,16 @@ import net.minecraft.world.level.levelgen.SurfaceSystem;
 import net.minecraft.world.level.levelgen.WorldGenerationContext;
 import net.minecraft.world.level.levelgen.blending.Blender;
 
+import com.pockyl.dhturbo.DhTurbo;
+import com.pockyl.dhturbo.compat.C2me;
+import com.pockyl.dhturbo.world.version.WorldgenApi;
+
+import org.jetbrains.annotations.Nullable;
+
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
+import java.util.Random;
 
 /**
  * The world's own surface rules on columns that were never generated as chunks: grass, dirt, sand, gravel shores,
@@ -39,6 +47,9 @@ import java.util.Arrays;
  * deeper rules (deepslate, bedrock) are never seen from afar. Caves are ignored, so the rock reaches down to the bottom
  * of the world.
  * <p>
+ * The rules run as a {@link SurfaceProgram}, the game's own objects only where a mod brings kinds of its own; when the
+ * program and the game's rules disagree on sample blocks, everything runs on the game's objects.
+ * <p>
  * Not thread-safe: every tile uses its own {@link Pass}.
  */
 public final class VanillaSurface {
@@ -46,12 +57,13 @@ public final class VanillaSurface {
     private static final int DEPTH = 8;
     private static final int BADLANDS_DEPTH = 96;
     /**
-     * A pass costs about a millisecond to set up, so each thread reuses its own; renewed now and then, since the noise
-     * chunk inside keeps every preliminary surface level it computed.
+     * The game's rule objects cost about a millisecond to set up, so each thread reuses its own; renewed now and then,
+     * since the noise chunk inside keeps every preliminary surface level it computed.
      */
-    private static final int PASS_REUSE = 32;
-    /** Biome quarts kept per pass (they never change, but the cache must not grow without end). */
-    private static final int MAX_CACHED_QUARTS = 1 << 16;
+    private static final int FOREIGN_REUSE = 32;
+    /** Sample columns per biome, and blocks per column, on which the program has to agree with the game's rules. */
+    private static final int CHECKED_COLUMNS = 4;
+    private static final int CHECKED_BLOCKS = 24;
 
     private final SurfaceSampler sampler;
     private final SurfaceRules.RuleSource rules;
@@ -61,8 +73,13 @@ public final class VanillaSurface {
     private final WorldGenerationContext context;
     private final LevelHeightAccessor heightAccessor;
     private final BlockState defaultBlock;
-    private final long zoomSeed;
-    private final ThreadLocal<Pass> passes = new ThreadLocal<>();
+    private final BlockState defaultFluid;
+    /** Rock is rock and the fluid is one: a fresh column needs no look at its blocks to know its depths. */
+    private final boolean plainBlocks;
+    private final BiomeZoom zoom;
+    private final PreliminarySurface preliminary;
+    private final SurfaceProgram program;
+    private final ThreadLocal<Pass> passes = ThreadLocal.withInitial(Pass::new);
 
     public VanillaSurface(NoiseBasedChunkGenerator generator, SurfaceSampler sampler, RegistryAccess registries, long seed) {
         this.sampler = sampler;
@@ -73,7 +90,80 @@ public final class VanillaSurface {
         this.heightAccessor = LevelHeightAccessor.create(sampler.minY(), sampler.maxY() - sampler.minY());
         this.context = new WorldGenerationContext(generator, heightAccessor);
         this.defaultBlock = settings.defaultBlock();
-        this.zoomSeed = BiomeManager.obfuscateSeed(seed);
+        this.defaultFluid = settings.defaultFluid();
+        this.plainBlocks = rock(defaultBlock) && !defaultFluid.isAir() && !defaultFluid.getFluidState().isEmpty();
+        this.zoom = new BiomeZoom(sampler, BiomeManager.obfuscateSeed(seed));
+        this.preliminary = new PreliminarySurface(C2me.router(sampler.randomState(), settings, seed), settings.noiseSettings());
+        this.program = checkedProgram(List.copyOf(generator.getBiomeSource().possibleBiomes()));
+    }
+
+    private static boolean rock(BlockState state) {
+        return !state.isAir() && state.getFluidState().isEmpty();
+    }
+
+    /** The translated rules if they put the same blocks as the game's on samples of every biome, else the game's. */
+    private SurfaceProgram checkedProgram(List<Holder<Biome>> possible) {
+        long start = System.nanoTime();
+        SurfaceProgram original = new SurfaceProgram(rules, sampler.randomState(), context, false);
+        try {
+            SurfaceProgram translated = new SurfaceProgram(rules, sampler.randomState(), context, true);
+            String difference = difference(translated, original, possible);
+            if (difference == null) {
+                DhTurbo.LOGGER.debug("Surface rules translated for {} biomes in {} ms, all of them: {}", possible.size(),
+                        (System.nanoTime() - start) / 1_000_000, translated.complete());
+                return translated;
+            }
+            DhTurbo.LOGGER.info("Surface rules run as the game's own objects, slower: {}", difference);
+        } catch (RuntimeException | LinkageError e) {
+            DhTurbo.LOGGER.info("Surface rules run as the game's own objects, slower: they cannot be translated", e);
+        }
+        return original;
+    }
+
+    @Nullable
+    private String difference(SurfaceProgram translated, SurfaceProgram original, List<Holder<Biome>> possible) {
+        Pass ours = new Pass(translated);
+        Pass theirs = new Pass(original);
+        Random random = new Random(1);
+        int minY = sampler.minY();
+        int height = sampler.maxY() - minY;
+        for (Holder<Biome> biome : possible) {
+            for (int n = 0; n < CHECKED_COLUMNS; n++) {
+                int x = random.nextInt(60_000) - 30_000;
+                int z = random.nextInt(60_000) - 30_000;
+                int slope = random.nextInt(4);
+                Heights heights = (blockX, blockZ) -> 64 + (blockX - x) * slope - (blockZ - z) * slope;
+                int level = ours.sample(biome, x, z, heights);
+                int expectedLevel = theirs.sample(biome, x, z, heights);
+                if (level != expectedLevel) {
+                    return "preliminary surface at " + x + " " + z + " is " + expectedLevel + ", not " + level;
+                }
+                for (int k = 0; k < CHECKED_BLOCKS; k++) {
+                    // Half of the blocks at the usual surface heights, most of them close to a surface.
+                    int y = k % 2 == 0 ? minY + random.nextInt(height) : Math.max(minY, sampler.seaLevel() - 8 + random.nextInt(48));
+                    int above = 1 + (k % 4 == 0 ? random.nextInt(40) : random.nextInt(5));
+                    int below = 1 + (k % 3 == 0 ? random.nextInt(4) : random.nextInt(200));
+                    int water = k % 3 == 1 ? y + above + random.nextInt(8) : Integer.MIN_VALUE;
+                    BlockState made = ours.run.block(biome, y, above, below, water);
+                    // Any block of the stretch the answer holds for will do as well.
+                    int down = random.nextInt(Math.min(ours.run.repeats(), Math.min(below - 1, y - minY)) + 1);
+                    y -= down;
+                    above += down;
+                    below -= down;
+                    BlockState expected = theirs.run.block(biome, y, above, below, water);
+                    if (made != expected) {
+                        return WorldgenApi.name(biome)
+                                + " at " + x + " " + y + " " + z + " is " + expected + ", not " + made;
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    /** Whether the rules run as a translated program, not as the game's own objects from the root on. */
+    public boolean translated() {
+        return program.translated;
     }
 
     /** Ground heights the {@code steep} rule compares. */
@@ -82,22 +172,28 @@ public final class VanillaSurface {
         int at(int x, int z);
     }
 
-    /** Starts the columns of one tile. */
+    /** What fills an open block of a world without a single surface. */
+    static BlockState open(int y, int seaLevel, BlockState fluid) {
+        if (y >= seaLevel) {
+            return Blocks.AIR.defaultBlockState();
+        }
+        return y < Math.min(-54, seaLevel) ? Blocks.LAVA.defaultBlockState() : fluid;
+    }
+
     /**
+     * Starts the columns of one tile on this thread.
+     *
      * @param exactBiomes every block's own biome (detailed tiles); otherwise the column takes the biome at its surface
      *                    for all its blocks, since wide columns rarely share a biome quart and sampling it per block
      *                    cost more than the rest of the tile
      */
     public Pass pass(int originX, int originZ, Heights heights, boolean exactBiomes) {
         Pass pass = passes.get();
-        if (pass == null || ++pass.uses > PASS_REUSE) {
-            pass = new Pass(originX, originZ);
-            passes.set(pass);
-        }
         pass.heights = heights;
         pass.exactBiomes = exactBiomes;
-        if (pass.quarts.size() > MAX_CACHED_QUARTS) {
-            pass.quarts.clear();
+        pass.singleBlocks = false;
+        if (pass.foreign != null && ++pass.foreignUses > FOREIGN_REUSE) {
+            pass.foreign = null;
         }
         return pass;
     }
@@ -139,18 +235,20 @@ public final class VanillaSurface {
 
     /** The surface rules set up for one thread; see {@link #pass}. Use it on that thread only, one tile at a time. */
     public final class Pass {
-        private final Long2ObjectOpenHashMap<Holder<Biome>> quarts = new Long2ObjectOpenHashMap<>();
-        private int uses;
+        private final BiomeZoom.View biomeView = zoom.view();
+        private final SurfaceRun run;
+        @Nullable
+        private GameRules foreign;
+        private int foreignUses;
+        private final SurfaceProgram program;
         private Heights heights;
         private boolean exactBiomes;
         private final Column column = new Column();
-        private final SurfaceRules.Context rulesContext;
-        private final SurfaceRules.SurfaceRule rule;
-        private final BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
-        private final BiomeManager biomeManager;
         private int columnX;
         private int columnZ;
         private Holder<Biome> columnBiome;
+        /** Whether the rules stand on the column of the last {@link #profileBlock}. */
+        private boolean singleBlocks;
         private final BlockColumn blockColumn = new BlockColumn() {
             @Override
             public BlockState getBlock(int y) {
@@ -169,29 +267,62 @@ public final class VanillaSurface {
             }
         };
 
-        private Pass(int originX, int originZ) {
-            // Biomes per quart, cached: the rules ask for the biome of nearly every block they look at.
-            this.biomeManager = new BiomeManager((qx, qy, qz) -> quarts.computeIfAbsent(BlockPos.asLong(qx, qy, qz),
-                    key -> sampler.noiseBiome(qx, qy, qz)), zoomSeed);
-            // The chunk only answers the steep rule's heightmap questions, in local coordinates of the column's chunk.
-            ProtoChunk chunk = new ProtoChunk(new ChunkPos(0, 0), UpgradeData.EMPTY, heightAccessor, biomes, null) {
+        private Pass() {
+            this(VanillaSurface.this.program);
+        }
+
+        private Pass(SurfaceProgram program) {
+            this.program = program;
+            this.run = new SurfaceRun(program, system, preliminary, sampler.seaLevel(), new SurfaceRun.Foreign() {
                 @Override
-                public int getHeight(Heightmap.Types type, int x, int z) {
-                    return heights.at((columnX & ~15) | x, (columnZ & ~15) | z) - 1;
+                public void column(int x, int z) {
+                    gameRules().context.updateXZ(x, z);
                 }
-            };
-            // Only its preliminary surface level is used (the abovePreliminarySurface rule, icebergs).
-            NoiseChunk noiseChunk = new NoiseChunk(1, sampler.randomState(), originX, originZ, settings.noiseSettings(),
-                    DensityFunctions.BeardifierMarker.INSTANCE, settings,
-                    (x, y, z) -> new Aquifer.FluidStatus(settings.seaLevel(), settings.defaultFluid()), Blender.empty());
-            this.rulesContext = new SurfaceRules.Context(system, sampler.randomState(), chunk, noiseChunk,
-                    pos -> exactBiomes ? biomeManager.getBiome(pos) : columnBiome, biomes, context);
-            this.rule = rules.apply(rulesContext);
+
+                @Override
+                public void block(int stoneAbove, int stoneBelow, int waterHeight, int x, int y, int z) {
+                    gameRules().context.updateY(stoneAbove, stoneBelow, waterHeight, x, y, z);
+                }
+
+                @Override
+                public BlockState rule(int index, int x, int y, int z) {
+                    return gameRules().rules.get(index).tryApply(x, y, z);
+                }
+
+                @Override
+                public boolean condition(int index) {
+                    return gameRules().conditions.get(index).test();
+                }
+            });
+        }
+
+        private GameRules gameRules() {
+            GameRules game = foreign;
+            if (game == null) {
+                game = new GameRules(this);
+                foreign = game;
+                foreignUses = 0;
+            }
+            return game;
+        }
+
+        /** Sets a column of the given biome up to compare rule sets; returns the preliminary surface under it. */
+        private int sample(Holder<Biome> biome, int x, int z, Heights heights) {
+            this.heights = heights;
+            columnX = x;
+            columnZ = z;
+            columnBiome = biome;
+            run.column(x, z, heights);
+            if (program.translated) {
+                return run.minSurfaceLevel();
+            }
+            gameRules().context.updateXZ(x, z);
+            return gameRules().context.getMinSurfaceLevel();
         }
 
         /** The column's biome as the level reports it (vanilla's fuzzy zoom of the noise biomes). */
         public Holder<Biome> biome(int x, int y, int z) {
-            return biomeManager.getBiome(cursor.set(x, y, z));
+            return exactBiomes ? biomeView.dense(x, y, z) : biomeView.sparse(x, y, z);
         }
 
         /**
@@ -199,53 +330,76 @@ public final class VanillaSurface {
          * The result is valid until the next call.
          */
         public Column column(int x, int z, int ground) {
+            return column(x, z, ground, false);
+        }
+
+        /**
+         * The block on top of the column {@link #column} would make, or null when it is empty; blocks below it are left
+         * out, which is most of the work.
+         */
+        @Nullable
+        BlockState top(int x, int z, int ground) {
+            Column made = column(x, z, ground, true);
+            return made.top > made.bottom ? made.at(made.top - 1) : null;
+        }
+
+        /** @param topOnly stop below the first block that stays */
+        private Column column(int x, int z, int ground, boolean topOnly) {
             int seaLevel = sampler.seaLevel();
             int minY = sampler.minY();
             columnX = x;
             columnZ = z;
+            singleBlocks = false;
             int surface = Math.max(ground, seaLevel);
             Holder<Biome> topBiome = biome(x, surface, z);
             columnBiome = topBiome;
             column.biome = topBiome;
-            boolean badlands = topBiome.is(Biomes.BADLANDS) || topBiome.is(Biomes.ERODED_BADLANDS)
-                    || topBiome.is(Biomes.WOODED_BADLANDS);
+            boolean eroded = topBiome.is(Biomes.ERODED_BADLANDS);
+            boolean badlands = eroded || topBiome.is(Biomes.BADLANDS) || topBiome.is(Biomes.WOODED_BADLANDS);
+            boolean frozenOcean = topBiome.is(Biomes.FROZEN_OCEAN) || topBiome.is(Biomes.DEEP_FROZEN_OCEAN);
             column.bottom = Math.max(minY, Math.min(ground, seaLevel) - (badlands ? BADLANDS_DEPTH : DEPTH));
             column.top = column.bottom;
-            grow(surface);
+            reserve(surface);
             Arrays.fill(column.blocks, 0, Math.max(0, ground - column.bottom), defaultBlock);
             if (ground < seaLevel) {
-                Arrays.fill(column.blocks, Math.max(0, ground - column.bottom), seaLevel - column.bottom,
-                        settings.defaultFluid());
+                Arrays.fill(column.blocks, Math.max(0, ground - column.bottom), seaLevel - column.bottom, defaultFluid);
             }
-            if (topBiome.is(Biomes.ERODED_BADLANDS)) {
+            if (eroded) {
                 system.erodedBadlandsExtension(blockColumn, x, z, surface, heightAccessor);
             }
-            rulesContext.updateXZ(x, z);
-            int stoneDepthAbove = 0;
-            int waterHeight = Integer.MIN_VALUE;
-            for (int y = column.top - 1; y >= column.bottom; y--) {
-                BlockState state = column.blocks[y - column.bottom];
-                if (state.isAir()) {
-                    stoneDepthAbove = 0;
-                    waterHeight = Integer.MIN_VALUE;
-                } else if (!state.getFluidState().isEmpty()) {
-                    if (waterHeight == Integer.MIN_VALUE) {
-                        waterHeight = y + 1;
-                    }
-                } else {
-                    stoneDepthAbove++;
+            run.column(x, z, heights);
+            // Icebergs build on what the rules left of the column.
+            boolean stopAtTop = topOnly && !frozenOcean;
+            if (plainBlocks && !eroded) {
+                if (!stopAtTop || ground >= seaLevel) {
                     // Without caves the rock reaches the bottom of the world.
-                    rulesContext.updateY(stoneDepthAbove, y - minY + 1, waterHeight, x, y, z);
-                    if (state == defaultBlock) {
-                        BlockState replaced = rule.tryApply(x, y, z);
-                        if (replaced != null) {
-                            column.blocks[y - column.bottom] = replaced;
+                    rock(ground, 0, column.bottom, minY, ground < seaLevel ? seaLevel : Integer.MIN_VALUE, stopAtTop);
+                }
+            } else {
+                int stoneDepthAbove = 0;
+                int waterHeight = Integer.MIN_VALUE;
+                for (int y = column.top - 1; y >= column.bottom; y--) {
+                    BlockState state = column.blocks[y - column.bottom];
+                    if (state.isAir()) {
+                        stoneDepthAbove = 0;
+                        waterHeight = Integer.MIN_VALUE;
+                    } else if (!state.getFluidState().isEmpty()) {
+                        if (waterHeight == Integer.MIN_VALUE) {
+                            waterHeight = y + 1;
                         }
+                    } else {
+                        stoneDepthAbove++;
+                        if (state == defaultBlock) {
+                            block(y, stoneDepthAbove, y - minY + 1, waterHeight);
+                        }
+                    }
+                    if (stopAtTop && !column.blocks[y - column.bottom].isAir()) {
+                        break;
                     }
                 }
             }
-            if (topBiome.is(Biomes.FROZEN_OCEAN) || topBiome.is(Biomes.DEEP_FROZEN_OCEAN)) {
-                system.frozenOceanExtension(rulesContext.getMinSurfaceLevel(), topBiome.value(), blockColumn,
+            if (frozenOcean) {
+                system.frozenOceanExtension(minSurfaceLevel(), topBiome.value(), blockColumn,
                         new BlockPos.MutableBlockPos(), x, z, surface);
             }
             // The extensions may leave air on top.
@@ -253,6 +407,58 @@ public final class VanillaSurface {
                 column.top--;
             }
             return column;
+        }
+
+        private int minSurfaceLevel() {
+            if (program.translated) {
+                return run.minSurfaceLevel();
+            }
+            gameRules().context.updateXZ(columnX, columnZ);
+            return gameRules().context.getMinSurfaceLevel();
+        }
+
+        /** Applies the rules to a block of rock. */
+        private void block(int y, int stoneAbove, int stoneBelow, int waterHeight) {
+            BlockState replaced = run.block(exactBiomes ? biomeView.dense(columnX, y, columnZ) : columnBiome, y,
+                    stoneAbove, stoneBelow, waterHeight);
+            if (replaced != null) {
+                column.blocks[y - column.bottom] = replaced;
+            }
+        }
+
+        /**
+         * Applies the rules to a run of rock, stretch by stretch of blocks with the same answer.
+         *
+         * @param top       first Y above the rock
+         * @param depth     blocks of rock counted above it already
+         * @param end       lowest block that gets rules
+         * @param rockEnd   lowest block of the run of rock
+         * @param stopAtTop stop below the first block that is not air afterwards
+         */
+        private void rock(int top, int depth, int end, int rockEnd, int waterHeight, boolean stopAtTop) {
+            int y = top - 1;
+            while (y >= end) {
+                Holder<Biome> biome = exactBiomes ? biomeView.dense(columnX, y, columnZ) : columnBiome;
+                BlockState replaced = run.block(biome, y, depth + top - y, y - rockEnd + 1, waterHeight);
+                if (stopAtTop && (replaced == null || !replaced.isAir())) {
+                    if (replaced != null) {
+                        column.blocks[y - column.bottom] = replaced;
+                    }
+                    return;
+                }
+                int last = y - Math.min(run.repeats(), y - end);
+                if (exactBiomes) {
+                    int known = biomeView.lowest();
+                    while (known > last && biomeView.dense(columnX, known - 1, columnZ) == biome) {
+                        known = biomeView.lowest();
+                    }
+                    last = Math.max(last, known);
+                }
+                if (replaced != null) {
+                    Arrays.fill(column.blocks, last - column.bottom, y + 1 - column.bottom, replaced);
+                }
+                y = last - 1;
+            }
         }
 
         /**
@@ -266,22 +472,29 @@ public final class VanillaSurface {
             int minY = sampler.minY();
             columnX = x;
             columnZ = z;
+            singleBlocks = false;
             columnBiome = biome(x, Math.max(seaLevel, minY), z);
             column.bottom = minY;
             column.top = minY;
-            grow(minY + solid.length);
-            BlockState fluid = settings.defaultFluid();
+            reserve(minY + solid.length);
             for (int i = 0; i < solid.length; i++) {
                 int y = minY + i;
-                column.blocks[i] = solid[i] ? defaultBlock
-                        : y < seaLevel ? (y < Math.min(-54, seaLevel) ? Blocks.LAVA.defaultBlockState() : fluid)
-                        : Blocks.AIR.defaultBlockState();
+                column.blocks[i] = solid[i] ? defaultBlock : open(y, seaLevel, defaultFluid);
             }
-            rulesContext.updateXZ(x, z);
+            run.column(x, z, heights);
             int stoneDepthAbove = 0;
             int waterHeight = Integer.MIN_VALUE;
-            int stoneBottom = Integer.MAX_VALUE;
             for (int y = column.top - 1; y >= column.bottom; y--) {
+                if (plainBlocks && solid[y - minY]) {
+                    int top = y + 1;
+                    while (y > minY && solid[y - 1 - minY]) {
+                        y--;
+                    }
+                    // Fluid does not reset the depth: rock below a lake counts on from the rock above it.
+                    rock(top, stoneDepthAbove, y, y, waterHeight, false);
+                    stoneDepthAbove += top - y;
+                    continue;
+                }
                 BlockState state = column.blocks[y - column.bottom];
                 if (state.isAir()) {
                     stoneDepthAbove = 0;
@@ -291,27 +504,62 @@ public final class VanillaSurface {
                         waterHeight = y + 1;
                     }
                 } else {
-                    if (stoneBottom >= y) {
-                        // The bottom of this run of rock (vanilla scans down for the first block that is not stone).
-                        stoneBottom = Integer.MIN_VALUE + 1;
-                        for (int below = y - 1; below >= minY - 1; below--) {
-                            if (below < minY || !solid[below - minY]) {
-                                stoneBottom = below + 1;
-                                break;
-                            }
-                        }
+                    // Only in a world whose default fluid or block is something else than its name says.
+                    int stoneBottom = y;
+                    while (stoneBottom > minY && solid[stoneBottom - 1 - minY]) {
+                        stoneBottom--;
                     }
                     stoneDepthAbove++;
-                    rulesContext.updateY(stoneDepthAbove, y - stoneBottom + 1, waterHeight, x, y, z);
                     if (state == defaultBlock) {
-                        BlockState replaced = rule.tryApply(x, y, z);
-                        if (replaced != null) {
-                            column.blocks[y - column.bottom] = replaced;
-                        }
+                        block(y, stoneDepthAbove, y - stoneBottom + 1, waterHeight);
                     }
                 }
             }
             return column;
+        }
+
+        /**
+         * One solid block of {@link #profileColumn}, for features that look at a few blocks of a column: the rules only
+         * know the rock and fluid around the block, so the others need not be worked out.
+         */
+        public BlockState profileBlock(int x, int z, boolean[] solid, int y) {
+            int seaLevel = sampler.seaLevel();
+            int minY = sampler.minY();
+            if (!singleBlocks || x != columnX || z != columnZ) {
+                columnX = x;
+                columnZ = z;
+                columnBiome = biome(x, Math.max(seaLevel, minY), z);
+                run.column(x, z, heights);
+                singleBlocks = true;
+            }
+            int stoneDepthAbove = 1;
+            int waterHeight = Integer.MIN_VALUE;
+            for (int above = y + 1; above - minY < solid.length; above++) {
+                if (solid[above - minY]) {
+                    stoneDepthAbove++;
+                } else if (open(above, seaLevel, defaultFluid).isAir()) {
+                    break;
+                } else {
+                    // The highest fluid under the next air counts.
+                    waterHeight = above + 1;
+                }
+            }
+            int stoneBottom = y;
+            while (stoneBottom > minY && solid[stoneBottom - 1 - minY]) {
+                stoneBottom--;
+            }
+            BlockState replaced = run.block(exactBiomes ? biomeView.dense(x, y, z) : columnBiome, y, stoneDepthAbove,
+                    y - stoneBottom + 1, waterHeight);
+            return replaced != null ? replaced : defaultBlock;
+        }
+
+        /** Makes room up to {@code top} (exclusive); the caller fills it. */
+        private void reserve(int top) {
+            int size = Math.max(0, top - column.bottom);
+            if (column.blocks.length < size) {
+                column.blocks = new BlockState[Math.max(size, column.blocks.length * 2)];
+            }
+            column.top = Math.max(column.top, top);
         }
 
         /** Raises the column's top to {@code top} (exclusive), filling with air. */
@@ -325,6 +573,36 @@ public final class VanillaSurface {
             }
             Arrays.fill(column.blocks, column.top - column.bottom, size, Blocks.AIR.defaultBlockState());
             column.top = top;
+        }
+    }
+
+    /** The game's own rule objects on one pass, for the parts of a rule set {@link SurfaceProgram} does not know. */
+    private final class GameRules {
+        private final SurfaceRules.Context context;
+        private final List<SurfaceRules.SurfaceRule> rules = new ArrayList<>();
+        private final List<SurfaceRules.Condition> conditions = new ArrayList<>();
+
+        GameRules(Pass pass) {
+            // The chunk only answers the steep rule's heightmap questions, in local coordinates of the column's chunk.
+            ProtoChunk chunk = new ProtoChunk(new ChunkPos(0, 0), UpgradeData.EMPTY, heightAccessor, biomes, null) {
+                @Override
+                public int getHeight(Heightmap.Types type, int x, int z) {
+                    return pass.heights.at((pass.columnX & ~15) | x, (pass.columnZ & ~15) | z) - 1;
+                }
+            };
+            // Only its preliminary surface level is used (the abovePreliminarySurface rule, icebergs).
+            NoiseChunk noiseChunk = new NoiseChunk(1, sampler.randomState(), pass.columnX, pass.columnZ,
+                    settings.noiseSettings(), DensityFunctions.BeardifierMarker.INSTANCE, settings,
+                    (x, y, z) -> new Aquifer.FluidStatus(settings.seaLevel(), defaultFluid), Blender.empty());
+            this.context = new SurfaceRules.Context(system, sampler.randomState(), chunk, noiseChunk,
+                    pos -> pass.exactBiomes ? pass.biomeView.dense(pos.getX(), pos.getY(), pos.getZ()) : pass.columnBiome,
+                    biomes, VanillaSurface.this.context);
+            for (SurfaceRules.RuleSource rule : pass.program.foreignRules) {
+                rules.add(rule.apply(context));
+            }
+            for (SurfaceRules.ConditionSource condition : pass.program.foreignConditions) {
+                conditions.add(condition.apply(context));
+            }
         }
     }
 }

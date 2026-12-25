@@ -7,6 +7,7 @@ import net.fabricmc.fabric.api.event.registry.DynamicRegistries;
 import net.fabricmc.fabric.api.networking.v1.PacketByteBufs;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import net.fabricmc.fabric.impl.biome.MultiNoiseSamplerHooks;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.resources.RegistryDataLoader;
@@ -15,9 +16,11 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.packs.repository.PackRepository;
 import net.minecraft.server.packs.repository.ServerPacksSource;
+import net.minecraft.world.level.biome.Climate;
 import net.minecraft.world.level.levelgen.structure.StructurePiece;
 
 import com.pockyl.dhturbo.DhTurbo;
+import com.pockyl.dhturbo.network.TerrainSamplesPayload;
 import com.pockyl.dhturbo.network.WorldgenInfoPayload;
 import com.pockyl.dhturbo.platform.Platform;
 
@@ -32,6 +35,7 @@ import java.util.function.Consumer;
 /** {@link Platform} on Fabric. */
 public final class FabricPlatform implements Platform {
     static final ResourceLocation CHANNEL = DhTurbo.id("worldgen");
+    static final ResourceLocation SAMPLES_CHANNEL = DhTurbo.id("terrain_samples");
 
     /** Fabric has no getter for it, so the server is remembered from its lifecycle. */
     @Nullable
@@ -81,9 +85,27 @@ public final class FabricPlatform implements Platform {
         return null;
     }
 
+    /** Fabric API picks the End's biomes with a noise of its own, seeded through the sampler; without the seed it throws. */
+    @Override
+    public void copyClimateSeed(Climate.Sampler world, Climate.Sampler ours) {
+        try {
+            if ((Object) world instanceof MultiNoiseSamplerHooks from && (Object) ours instanceof MultiNoiseSamplerHooks to) {
+                to.fabric_setSeed(from.fabric_getSeed());
+            }
+        } catch (RuntimeException | LinkageError e) {
+            // Not API: another version may do it differently, and most worlds never ask.
+            DhTurbo.LOGGER.debug("No seed for Fabric API's biomes in the End", e);
+        }
+    }
+
     @Override
     public boolean hasChannel(ServerPlayer player) {
         return ServerPlayNetworking.canSend(player, CHANNEL);
+    }
+
+    @Override
+    public boolean hasSamplesChannel(ServerPlayer player) {
+        return ServerPlayNetworking.canSend(player, SAMPLES_CHANNEL);
     }
 
     @Override
@@ -91,6 +113,13 @@ public final class FabricPlatform implements Platform {
         FriendlyByteBuf buffer = PacketByteBufs.create();
         payload.encode(buffer);
         ServerPlayNetworking.send(player, CHANNEL, buffer);
+    }
+
+    @Override
+    public void send(ServerPlayer player, TerrainSamplesPayload payload) {
+        FriendlyByteBuf buffer = PacketByteBufs.create();
+        payload.encode(buffer);
+        ServerPlayNetworking.send(player, SAMPLES_CHANNEL, buffer);
     }
 
     @Override

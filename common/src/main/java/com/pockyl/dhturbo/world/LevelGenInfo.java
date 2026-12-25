@@ -23,8 +23,9 @@ import java.util.Optional;
 /**
  * How a level generates its terrain, compact enough to send to clients: the noise settings by registry key, the biome
  * source as JSON (normally just a preset key) and a fingerprint of both with everything they reference. A client
- * rebuilds the generator from its own data packs and uses it only if its fingerprint is the same, so a server with
- * terrain mods or data packs the client lacks is never drawn wrong.
+ * rebuilds the generator from its own data packs and uses it if its fingerprint is the same or its terrain agrees with
+ * samples of the server's ({@code network/TerrainSamplesPayload}), so a server with terrain mods or data packs the client
+ * lacks is never drawn wrong.
  */
 public record LevelGenInfo(ResourceKey<Level> dimension, ResourceKey<NoiseGeneratorSettings> settings, String biomeSource,
                            int fingerprint) {
@@ -43,8 +44,13 @@ public record LevelGenInfo(ResourceKey<Level> dimension, ResourceKey<NoiseGenera
                 buffer.readUtf(MAX_BIOME_SOURCE), buffer.readInt());
     }
 
-    /** A rebuilt generator. */
-    public record Resolved(Holder<NoiseGeneratorSettings> settings, BiomeSource biomeSource, NoiseBasedChunkGenerator generator) {
+    /**
+     * A rebuilt generator.
+     *
+     * @param same whether the settings are the server's to the letter; when not, the terrain may still be: mods change
+     *             surface rules and biome lists while a server starts
+     */
+    public record Resolved(boolean same, Holder<NoiseGeneratorSettings> settings, BiomeSource biomeSource, NoiseBasedChunkGenerator generator) {
     }
 
     /** Describes a server level, or empty when it does not generate with named noise settings. */
@@ -66,7 +72,7 @@ public record LevelGenInfo(ResourceKey<Level> dimension, ResourceKey<NoiseGenera
         return Optional.of(new LevelGenInfo(dimension, key.get(), source, fingerprint(settings.value(), source, ops)));
     }
 
-    /** Rebuilds the generator from the given registries, or null when they do not have the same one. */
+    /** Rebuilds the generator from the given registries, or null when they lack its settings or biomes. */
     @Nullable
     public Resolved resolve(RegistryAccess registries) {
         Optional<Holder.Reference<NoiseGeneratorSettings>> settingsHolder =
@@ -80,10 +86,8 @@ public record LevelGenInfo(ResourceKey<Level> dimension, ResourceKey<NoiseGenera
             return null;
         }
         String reencoded = Util.getOrThrow(BiomeSource.CODEC.encodeStart(ops, source.get()), IllegalStateException::new).toString();
-        if (fingerprint(settingsHolder.get().value(), reencoded, ops) != fingerprint) {
-            return null;
-        }
-        return new Resolved(settingsHolder.get(), source.get(), new NoiseBasedChunkGenerator(source.get(), settingsHolder.get()));
+        boolean same = fingerprint(settingsHolder.get().value(), reencoded, ops) == fingerprint;
+        return new Resolved(same, settingsHolder.get(), source.get(), new NoiseBasedChunkGenerator(source.get(), settingsHolder.get()));
     }
 
     /**

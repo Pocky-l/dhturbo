@@ -28,7 +28,7 @@ import java.util.function.Function;
 
 /**
  * The in-game config editor behind the Config button of the mod list. Forge for 1.20.1 has no generic one, so this
- * screen walks the config spec: a switch for every flag, a text field for every number and a text field of comma-separated
+ * screen walks the config spec: a switch for every flag and choice, a text field for every number and a text field of comma-separated
  * entries for every list, named and explained by the translation keys of the config (the comment when there is no
  * translated tooltip). Changes are saved when the screen is closed.
  */
@@ -87,6 +87,13 @@ public final class ConfigScreen extends Screen {
             return CycleButton.onOffBuilder(flag)
                     .displayOnlyValue()
                     .create(0, 0, CONTROL_WIDTH, 20, name, (button, choice) -> screen.set(value, choice));
+        }
+        if (current instanceof Enum<?> choice) {
+            return CycleButton.<Enum<?>>builder(option -> Component.literal(option.name()))
+                    .withValues(choice.getDeclaringClass().getEnumConstants())
+                    .withInitialValue(choice)
+                    .displayOnlyValue()
+                    .create(0, 0, CONTROL_WIDTH, 20, name, (button, option) -> screen.set(value, option));
         }
         if (current instanceof Integer) {
             return numberBox(screen, name, valueSpec, value, current, Integer::valueOf);

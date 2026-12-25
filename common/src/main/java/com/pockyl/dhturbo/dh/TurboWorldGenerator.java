@@ -64,9 +64,13 @@ final class TurboWorldGenerator implements IDhApiWorldGenerator {
      */
     private final Set<Long> fastDetailTiles = ConcurrentHashMap.newKeySet();
     private static final int FAST_TILES_KEPT = 65_536;
-    private static final Map<ResourceKey<Level>, ExactRefiner> REFINERS = new ConcurrentHashMap<>();
+    /** The generator of each dimension, until Distant Horizons closes it or the server stops. */
+    private static final Map<ResourceKey<Level>, TurboWorldGenerator> GENERATORS = new ConcurrentHashMap<>();
 
     TurboWorldGenerator(IDhApiLevelWrapper levelWrapper, ServerLevel level, NoiseBasedChunkGenerator generator) {
+        if (DhTurbo.DEBUG) {
+            WorldLeak.loaded(level);
+        }
         this.levelWrapper = levelWrapper;
         this.dimension = level.dimension();
         this.dedicatedServer = level.getServer().isDedicatedServer();
@@ -79,9 +83,9 @@ final class TurboWorldGenerator implements IDhApiWorldGenerator {
         this.refiner = new ExactRefiner(level, levelWrapper, new ExactChunks(level, generator), new SavedChunks(level),
                 () -> Players.positions(level), this::realData);
         // Left over from the last world when Distant Horizons never closed that generator.
-        ExactRefiner previous = REFINERS.put(dimension, refiner);
+        TurboWorldGenerator previous = GENERATORS.put(dimension, this);
         if (previous != null) {
-            previous.close();
+            previous.stop();
         }
     }
 
@@ -98,14 +102,25 @@ final class TurboWorldGenerator implements IDhApiWorldGenerator {
         }
     }
 
+    /**
+     * The server stopped. Distant Horizons closes only generators it has used; the threads of the others would run on and
+     * keep the whole world in memory.
+     */
+    static void serverStopped() {
+        GENERATORS.values().forEach(TurboWorldGenerator::stop);
+        GENERATORS.clear();
+        WorkerPool.retire();
+    }
+
     /** Distant Horizons lost its data: saved chunks and exact terrain are needed again. */
     static void forgetProgress() {
-        REFINERS.values().forEach(ExactRefiner::forgetProgress);
+        GENERATORS.values().forEach(generator -> generator.refiner.forgetProgress());
     }
 
     /** The refiner of a dimension, for the measuring tools. */
     static ExactRefiner refiner(ResourceKey<Level> dimension) {
-        return REFINERS.get(dimension);
+        TurboWorldGenerator generator = GENERATORS.get(dimension);
+        return generator == null ? null : generator.refiner;
     }
 
     /** The column builder of this level's tiles. */
@@ -225,7 +240,7 @@ final class TurboWorldGenerator implements IDhApiWorldGenerator {
                 fastDetailTiles.add(sectionPos);
             }
             resultConsumer.accept(dataSource);
-        }, WorkerPool.get());
+        }, WorkerPool.tiles());
     }
 
     /**
@@ -300,11 +315,16 @@ final class TurboWorldGenerator implements IDhApiWorldGenerator {
         }
     }
 
+    /** Ends this generator's own threads. */
+    private void stop() {
+        refiner.close();
+        writer.close();
+    }
+
     @Override
     public void close() {
-        refiner.close();
-        REFINERS.remove(dimension, refiner);
-        writer.close();
+        stop();
+        GENERATORS.remove(dimension, this);
         IDhApiWorldGenerator generator = dhGenerator;
         if (generator != null) {
             generator.close();

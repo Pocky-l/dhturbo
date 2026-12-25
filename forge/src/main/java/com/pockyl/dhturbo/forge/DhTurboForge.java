@@ -21,7 +21,7 @@ public final class DhTurboForge {
                 DhTurbo.configReloaded();
             }
         });
-        ForgePlatform.registerChannel();
+        ForgePlatform.registerChannels();
         DhTurbo.init();
     }
 }

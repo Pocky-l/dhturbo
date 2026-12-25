@@ -9,6 +9,7 @@ import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import com.pockyl.dhturbo.DhTurbo;
 import com.pockyl.dhturbo.client.ClientGeneration;
 import com.pockyl.dhturbo.client.DemoKeys;
+import com.pockyl.dhturbo.network.TerrainSamplesPayload;
 import com.pockyl.dhturbo.network.WorldgenInfoPayload;
 import com.pockyl.dhturbo.network.WorldgenSharing;
 import com.pockyl.dhturbo.platform.Platform;
@@ -18,6 +19,10 @@ public final class DhTurboFabricClient implements ClientModInitializer {
     @Override
     public void onInitializeClient() {
         // Read on the network thread, handled on the game thread.
+        ClientPlayNetworking.registerGlobalReceiver(FabricPlatform.SAMPLES_CHANNEL, (client, handler, buffer, sender) -> {
+            TerrainSamplesPayload payload = TerrainSamplesPayload.decode(buffer);
+            client.execute(() -> WorldgenSharing.received(payload));
+        });
         ClientPlayNetworking.registerGlobalReceiver(FabricPlatform.CHANNEL, (client, handler, buffer, sender) -> {
             WorldgenInfoPayload payload = WorldgenInfoPayload.decode(buffer);
             client.execute(() -> WorldgenSharing.received(payload));

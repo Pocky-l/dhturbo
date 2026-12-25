@@ -27,9 +27,9 @@
     "java": ">=17"
   },
   "recommends": {
-    "distanthorizons": ">=3.3.3 <3.5"
+    "distanthorizons": ">=3.3.3 <3.6"
   },
   "breaks": {
-    "distanthorizons": ["<3.3.3", ">=3.5"]
+    "distanthorizons": ["<3.3.3", ">=3.6"]
   }
 }

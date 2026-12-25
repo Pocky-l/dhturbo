@@ -13,7 +13,7 @@ import java.util.List;
  * density ({@link SurfaceSampler#finalDensity}). The result is a solid / open profile per column; fluids and the
  * surface rules come later.
  * <p>
- * Thread-safe: no state besides the sampler's per-thread caches.
+ * Thread-safe: no state besides the sampler's per-thread caches and the {@link CornerCache}.
  */
 public final class ProfileTerrain {
     private final SurfaceSampler sampler;
@@ -23,6 +23,7 @@ public final class ProfileTerrain {
     private final int cellHeight;
     /** Cell levels from the bottom to the top of the world, both ends included. */
     private final int levels;
+    private final CornerCache corners;
 
     public ProfileTerrain(SurfaceSampler sampler) {
         this.sampler = sampler;
@@ -31,6 +32,7 @@ public final class ProfileTerrain {
         this.cellWidth = sampler.cellWidth();
         this.cellHeight = sampler.cellHeight();
         this.levels = height / cellHeight + 1;
+        this.corners = new CornerCache(cellWidth, this::computeCorner);
     }
 
     public int minY() {
@@ -41,8 +43,12 @@ public final class ProfileTerrain {
         return height;
     }
 
-    /** The interpolated value at every cell level of a corner column. */
+    /** The interpolated value at every cell level of a corner column; shared, not to be changed. */
     double[] corner(int x, int z) {
+        return corners.get(x, z);
+    }
+
+    private double[] computeCorner(int x, int z) {
         double[] values = new double[levels];
         for (int k = 0; k < levels; k++) {
             values[k] = sampler.realDensity(x, minY + k * cellHeight, z);
@@ -65,7 +71,7 @@ public final class ProfileTerrain {
                     break;
                 }
                 double value = low + (high - low) * dy / cellHeight;
-                solid[y] = sampler.finalDensity(value, x, minY + y, z) > 0;
+                solid[y] = sampler.solid(value, x, minY + y, z);
             }
         }
         return solid;

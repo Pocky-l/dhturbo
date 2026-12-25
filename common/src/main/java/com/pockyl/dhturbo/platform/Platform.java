@@ -7,10 +7,12 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.packs.repository.PackRepository;
+import net.minecraft.world.level.biome.Climate;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.level.levelgen.structure.StructurePiece;
 import net.minecraft.world.level.levelgen.structure.TerrainAdjustment;
 
+import com.pockyl.dhturbo.network.TerrainSamplesPayload;
 import com.pockyl.dhturbo.network.WorldgenInfoPayload;
 
 import org.jetbrains.annotations.Nullable;
@@ -57,10 +59,22 @@ public interface Platform {
     @Nullable
     PieceBeard pieceBeard(StructurePiece piece);
 
+    /**
+     * Hands what the loader keeps in a world's climate sampler, beside its noises, on to our own sampler for that world:
+     * the loader's changes to the game's biome sources look for it there.
+     */
+    default void copyClimateSeed(Climate.Sampler world, Climate.Sampler ours) {
+    }
+
     /** Whether the player's client registered the channel (has this mod). */
     boolean hasChannel(ServerPlayer player);
 
+    /** Whether the player's client also knows the channel of the terrain samples (has 1.7.0 or newer). */
+    boolean hasSamplesChannel(ServerPlayer player);
+
     void send(ServerPlayer player, WorldgenInfoPayload payload);
+
+    void send(ServerPlayer player, TerrainSamplesPayload payload);
 
     void onServerStarted(Consumer<MinecraftServer> listener);
 

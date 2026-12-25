@@ -17,9 +17,15 @@ import com.pockyl.dhturbo.DhTurbo;
 import com.pockyl.dhturbo.dh.DhIntegration;
 import com.pockyl.dhturbo.dh.LodTileWriter;
 import com.pockyl.dhturbo.dh.WorkerPool;
+import com.pockyl.dhturbo.platform.Platform;
+import com.pockyl.dhturbo.surface.ColumnBuilder;
 import com.pockyl.dhturbo.surface.NoiseBinder;
+import com.pockyl.dhturbo.surface.ProfileTerrain;
+import com.pockyl.dhturbo.surface.SurfaceSampler;
+import com.pockyl.dhturbo.surface.TerrainCheck;
 import com.pockyl.dhturbo.world.LevelGenInfo;
 import com.pockyl.dhturbo.world.ReceivedWorldgen;
+import com.pockyl.dhturbo.world.TerrainSupport;
 import com.pockyl.dhturbo.world.WorldgenLoader;
 
 import org.jetbrains.annotations.Nullable;
@@ -45,6 +51,10 @@ public final class ClientGeneration {
         ReceivedWorldgen.set(null);
         WRITERS.values().forEach(writer -> writer.thenAccept(built -> built.ifPresent(LodTileWriter::close)));
         WRITERS.clear();
+        TerrainSupport.forgetWorld();
+        if (Platform.INSTANCE.currentServer() == null) {
+            WorkerPool.retire();
+        }
     }
 
     /** Whether DH Turbo generates this multiplayer level on the client right now. */
@@ -55,7 +65,7 @@ public final class ClientGeneration {
     /** The tile writer for the level, or null while it is being built or when the level cannot be generated here. */
     @Nullable
     public static LodTileWriter writer(DhClientLevel level) {
-        if (!Config.ENABLED.get() || !ReceivedWorldgen.present() || !DhIntegration.generationWanted()
+        if (!Config.turbo() || !ReceivedWorldgen.present() || !DhIntegration.generationWanted()
                 || ((ClientLevelState) level).dhturbo$serverSendsLods()
                 || !(level.levelWrapper.getWrappedMcObject() instanceof ClientLevel clientLevel)) {
             return null;
@@ -66,7 +76,7 @@ public final class ClientGeneration {
         }
         long seed = ReceivedWorldgen.seed();
         CompletableFuture<Optional<LodTileWriter>> writer = WRITERS.computeIfAbsent(info,
-                key -> CompletableFuture.supplyAsync(() -> build(level, clientLevel, key, seed), WorkerPool.get()));
+                key -> CompletableFuture.supplyAsync(() -> build(level, clientLevel, key, seed), WorkerPool::execute));
         return writer.isDone() ? writer.join().orElse(null) : null;
     }
 
@@ -77,17 +87,40 @@ public final class ClientGeneration {
                 ? List.of(new int[]{player.getBlockX(), player.getBlockZ()}) : List.of();
     }
 
+    /**
+     * What is wrong with terrain made from settings that are not the server's to the letter, or null when it agrees with
+     * the places the server sent. Mods add surface rules or biomes to the server's settings while it starts; that alone
+     * says nothing about the shape of the land.
+     */
+    @Nullable
+    private static String difference(LevelGenInfo.Resolved resolved, RegistryAccess worldgen, ClientLevel level, long seed) {
+        TerrainCheck.Reference reference = ReceivedWorldgen.samples(level.dimension());
+        if (reference == null) {
+            return "different settings, and the server's version of DH Turbo is too old to compare the terrain itself";
+        }
+        SurfaceSampler sampler = new SurfaceSampler(worldgen, resolved.settings().value(), resolved.biomeSource(), seed);
+        ProfileTerrain profile = ColumnBuilder.profiled(level.dimensionType()) ? new ProfileTerrain(sampler) : null;
+        return TerrainCheck.compare(sampler, profile, reference, seed).reason();
+    }
+
     private static Optional<LodTileWriter> build(DhClientLevel level, ClientLevel clientLevel, LevelGenInfo info, long seed) {
         try {
             RegistryAccess worldgen = WorldgenLoader.get();
             LevelGenInfo.Resolved resolved = info.resolve(worldgen);
-            if (resolved == null) {
-                DhTurbo.LOGGER.warn("The server generates {} with terrain this game does not have (missing mods or data packs); "
-                        + "distant terrain there comes from Distant Horizons only", info);
+            ResourceKey<Level> dimension = clientLevel.dimension();
+            String problem = resolved == null ? "this game lacks its terrain settings or some of its biomes" : resolved.same() ? null
+                    : difference(resolved, worldgen, clientLevel, seed);
+            if (problem != null && (resolved == null || !Config.TRUST_SERVER_TERRAIN.get())) {
+                DhTurbo.LOGGER.warn("The server generates {} with terrain this game does not have ({}); distant terrain there "
+                        + "comes from Distant Horizons only. If mods and data packs are the same on both sides, "
+                        + "trust_server_terrain in the DH Turbo config skips this check", info, problem);
                 return Optional.empty();
             }
+            if (!resolved.same()) {
+                DhTurbo.LOGGER.info("The settings of {} differ from the server's, {}", info, problem == null
+                        ? "but the terrain is the same" : "generating anyway as trust_server_terrain says: " + problem);
+            }
             Registry<Biome> levelBiomes = clientLevel.registryAccess().registryOrThrow(Registries.BIOME);
-            ResourceKey<Level> dimension = clientLevel.dimension();
             LodTileWriter writer = new LodTileWriter(level.levelWrapper, resolved.generator(), worldgen,
                     clientLevel.dimensionType(), seed,
                     biome -> biome.unwrapKey().flatMap(levelBiomes::getHolder).<Holder<Biome>>map(holder -> holder).orElse(biome),

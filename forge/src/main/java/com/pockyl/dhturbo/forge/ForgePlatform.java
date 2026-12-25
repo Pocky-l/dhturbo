@@ -24,6 +24,7 @@ import net.minecraftforge.resource.ResourcePackLoader;
 import net.minecraftforge.server.ServerLifecycleHooks;
 
 import com.pockyl.dhturbo.DhTurbo;
+import com.pockyl.dhturbo.network.TerrainSamplesPayload;
 import com.pockyl.dhturbo.network.WorldgenInfoPayload;
 import com.pockyl.dhturbo.network.WorldgenSharing;
 import com.pockyl.dhturbo.platform.Platform;
@@ -40,8 +41,17 @@ public final class ForgePlatform implements Platform {
     private static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(DhTurbo.id("worldgen"),
             () -> PROTOCOL_VERSION, NetworkRegistry.acceptMissingOr(PROTOCOL_VERSION),
             NetworkRegistry.acceptMissingOr(PROTOCOL_VERSION));
+    /** Not another message of the first channel: versions before 1.7.0 have only that one, and would not know it. */
+    private static final SimpleChannel SAMPLES_CHANNEL = NetworkRegistry.newSimpleChannel(DhTurbo.id("terrain_samples"),
+            () -> PROTOCOL_VERSION, NetworkRegistry.acceptMissingOr(PROTOCOL_VERSION),
+            NetworkRegistry.acceptMissingOr(PROTOCOL_VERSION));
 
-    static void registerChannel() {
+    static void registerChannels() {
+        SAMPLES_CHANNEL.messageBuilder(TerrainSamplesPayload.class, 0, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(TerrainSamplesPayload::encode)
+                .decoder(TerrainSamplesPayload::decode)
+                .consumerMainThread((payload, context) -> WorldgenSharing.received(payload))
+                .add();
         CHANNEL.messageBuilder(WorldgenInfoPayload.class, 0, NetworkDirection.PLAY_TO_CLIENT)
                 .encoder(WorldgenInfoPayload::encode)
                 .decoder(WorldgenInfoPayload::decode)
@@ -92,8 +102,18 @@ public final class ForgePlatform implements Platform {
     }
 
     @Override
+    public boolean hasSamplesChannel(ServerPlayer player) {
+        return SAMPLES_CHANNEL.isRemotePresent(player.connection.connection);
+    }
+
+    @Override
     public void send(ServerPlayer player, WorldgenInfoPayload payload) {
         CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), payload);
+    }
+
+    @Override
+    public void send(ServerPlayer player, TerrainSamplesPayload payload) {
+        SAMPLES_CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), payload);
     }
 
     @Override

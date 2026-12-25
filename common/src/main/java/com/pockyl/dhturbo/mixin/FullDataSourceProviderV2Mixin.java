@@ -48,8 +48,13 @@ abstract class FullDataSourceProviderV2Mixin {
             try (FullDataSourceV2 above = ((FullDataSourceProviderV2) (Object) this).get(DhSectionPos.getParentPos(pos))) {
                 if (above != null && !above.isEmpty) {
                     neighbour.updateFromDataSource(above);
-                    // Only the shared edge is looked at; the whole section would cost a full colour pass.
-                    neighbour.clearAllNonAdjData(direction);
+                    if (neighbour.mapping.isEmpty()) {
+                        // Nothing there either: the neighbour stays missing. DH up to 3.4.0 warned about its filler, once per section.
+                        neighbour.isEmpty = true;
+                    } else {
+                        // Only the shared edge is looked at; the whole section would cost a full colour pass.
+                        neighbour.clearAllNonAdjData(direction);
+                    }
                 }
             }
         } catch (Throwable e) {
