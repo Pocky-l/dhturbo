@@ -2,14 +2,14 @@ package com.pockyl.dhturbo.surface;
 
 import com.google.common.cache.Cache;
 import com.google.common.cache.CacheBuilder;
+import com.google.common.collect.MapMaker;
 import it.unimi.dsi.fastutil.longs.Long2DoubleMap;
 import it.unimi.dsi.fastutil.longs.Long2DoubleOpenHashMap;
-import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
-import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2IntMap;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectList;
+import it.unimi.dsi.fastutil.objects.Reference2IntOpenHashMap;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.RegistryAccess;
@@ -19,12 +19,15 @@ import net.minecraft.tags.BiomeTags;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.LevelHeightAccessor;
 import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.biome.BiomeSource;
+import net.minecraft.world.level.biome.FixedBiomeSource;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkGeneratorStructureState;
 import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.level.levelgen.Beardifier;
 import net.minecraft.world.level.levelgen.DensityFunction;
 import net.minecraft.world.level.levelgen.GenerationStep;
+import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.LegacyRandomSource;
 import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
 import net.minecraft.world.level.levelgen.RandomState;
@@ -43,10 +46,13 @@ import net.minecraft.world.level.levelgen.structure.pools.StructureTemplatePool;
 import net.minecraft.world.level.levelgen.structure.placement.ConcentricRingsStructurePlacement;
 import net.minecraft.world.level.levelgen.structure.placement.RandomSpreadStructurePlacement;
 import net.minecraft.world.level.levelgen.structure.placement.StructurePlacement;
+import net.minecraft.world.level.levelgen.structure.structures.DesertPyramidStructure;
+import net.minecraft.world.level.levelgen.structure.structures.JungleTempleStructure;
 import net.minecraft.world.level.levelgen.structure.structures.OceanMonumentStructure;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplateManager;
 
 import com.pockyl.dhturbo.DhTurbo;
+import com.pockyl.dhturbo.dh.GameLoad;
 import com.pockyl.dhturbo.platform.Platform;
 import com.pockyl.dhturbo.world.version.WorldgenApi;
 
@@ -56,6 +62,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.atomic.LongAdder;
@@ -74,7 +81,7 @@ import java.util.concurrent.atomic.LongAdder;
  * Only structures of the surface step are built; mineshafts, strongholds, ancient cities and other underground ones
  * cannot be seen from afar. Built structures are cached: neighbouring tiles and every detail level reuse them.
  */
-public final class RealStructures {
+public final class RealStructures implements GameLoad.Keeper {
     /** Widest columns that show structures: beyond that a village is a handful of columns. */
     public static final int MAX_SPACING = 16;
     /**
@@ -130,6 +137,11 @@ public final class RealStructures {
     /** Coarse builds for wide columns (see {@link #FINE_MAX_SPACING}). */
     private final Cache<StructureStart, Built> placedCoarse = CacheBuilder.newBuilder().maximumWeight(CACHED_COLUMNS)
             .<StructureStart, Built>weigher((start, built) -> built.weight()).weakKeys().build();
+    /** Starts whose own pieces were placed (see {@link #unplacedPieces}). */
+    private final Map<StructureStart, Boolean> piecesTaken = new MapMaker().weakKeys().makeMap();
+    private final JigsawAssembler jigsaws = new JigsawAssembler();
+    /** Off once {@link #jigsaws} failed where the game's own code did not. */
+    private volatile boolean assembling = true;
     private final LongAdder failures = new LongAdder();
     /** Nanoseconds spent per phase: finding starts, terrain, terrain adaptation, pieces. */
     private final LongAdder[] timings = {new LongAdder(), new LongAdder(), new LongAdder(), new LongAdder()};
@@ -169,6 +181,14 @@ public final class RealStructures {
             int index = counts.merge(step, 1, Integer::sum) - 1;
             stepIndex.put(structure, index);
         });
+        GameLoad.keeps(this);
+    }
+
+    /** Built structures are made again when a tile needs them. */
+    @Override
+    public void dropKept() {
+        placed.invalidateAll();
+        placedCoarse.invalidateAll();
     }
 
     /**
@@ -201,6 +221,16 @@ public final class RealStructures {
                 timings[3].sum() / 1_000_000, costly);
     }
 
+    /**
+     * The structure's start in a chunk whatever set, biome and spacing say, from our assembler or from the game's own
+     * code; for comparing the two.
+     */
+    public StructureStart startAnywhere(Holder<Structure> structure, ChunkPos chunk, boolean assembled) throws Exception {
+        Callable<StructureStart> start = () -> WorldgenApi.start(structure, registries, generator, generator.getBiomeSource(),
+                randomState, templates, seed, chunk, heightAccessor, biome -> true);
+        return assembled ? jigsaws.with(start) : start.call();
+    }
+
     /** Structures reaching into a block area (inclusive bounds), built block-exactly and cached. */
     public List<Built> around(int minX, int minZ, int maxX, int maxZ) {
         return around(minX, minZ, maxX, maxZ, true);
@@ -208,7 +238,7 @@ public final class RealStructures {
 
     /**
      * Structures reaching into a block area (inclusive bounds), built and cached; {@code fine} for columns up to
-     * {@link #FINE_MAX_SPACING} wide, otherwise a coarse build is enough (or the fine one when it already exists).
+     * {@link #FINE_MAX_SPACING} wide, otherwise a coarse build is enough.
      */
     public List<Built> around(int minX, int minZ, int maxX, int maxZ, boolean fine) {
         List<Built> result = new ArrayList<>();
@@ -329,12 +359,8 @@ public final class RealStructures {
     @Nullable
     private StructureStart generate(StructureSet.StructureSelectionEntry entry, ChunkPos chunk) {
         Structure structure = entry.structure().value();
-        if (structure instanceof OceanMonumentStructure && !monumentSurroundingPossible(chunk)) {
-            return null;
-        }
         long begin = System.nanoTime();
-        StructureStart start = WorldgenApi.start(entry.structure(), registries, generator, randomState, templates, seed, chunk,
-                heightAccessor);
+        StructureStart start = start(entry.structure(), chunk);
         LongAdder[] cost = startCosts.computeIfAbsent(name(structure),
                 key -> new LongAdder[]{new LongAdder(), new LongAdder(), new LongAdder()});
         cost[0].add(System.nanoTime() - begin);
@@ -345,12 +371,59 @@ public final class RealStructures {
         return start.isValid() ? start : null;
     }
 
+    /** The structure's start in the chunk, as chunk generation makes it; jigsaw ones laid out by our assembler. */
+    private StructureStart start(Holder<Structure> structure, ChunkPos chunk) {
+        if (assembling) {
+            try {
+                return jigsaws.with(() -> vanillaStart(structure, chunk));
+            } catch (Exception e) {
+                // Vanilla's own code decides whether the structure is broken or our copy of the layout is.
+                StructureStart start = vanillaStart(structure, chunk);
+                assembling = false;
+                DhTurbo.LOGGER.warn("The fast layout of {} failed; distant structures are laid out by the game's own code",
+                        name(structure.value()), e);
+                return start;
+            }
+        }
+        return vanillaStart(structure, chunk);
+    }
+
+    private StructureStart vanillaStart(Holder<Structure> structure, ChunkPos chunk) {
+        BiomeSource biomes = generator.getBiomeSource();
+        if (structure.value() instanceof OceanMonumentStructure) {
+            Holder<Biome> surrounding = monumentSurrounding(chunk);
+            if (surrounding == null) {
+                return StructureStart.INVALID_START;
+            }
+            // The monument only asks its biome source for the biomes around it, which are all fine.
+            biomes = new FixedBiomeSource(surrounding);
+        } else if ((structure.value().getClass() == DesertPyramidStructure.class
+                || structure.value().getClass() == JungleTempleStructure.class) && !biomeAtCenterFits(structure.value(), chunk)) {
+            return StructureStart.INVALID_START;
+        }
+        return WorldgenApi.start(structure, registries, generator, biomes, randomState, templates, seed, chunk, heightAccessor);
+    }
+
     /**
-     * A cheap part of the monument's own check: it wants every biome within 29 blocks of the chunk's (9, 9) at sea level
-     * to be deep ocean, and samples ~3000 biomes for that, mostly on land. 27 of the same samples (the corners, edge
-     * middles and centre of its lattice) reject nearly all chunks first; the rest go through the full check.
+     * The last check of a pyramid or temple, the biome on the ground at the chunk's center, made first: nearly every
+     * chunk fails it, and vanilla looks up the heights of the four corners before.
      */
-    private boolean monumentSurroundingPossible(ChunkPos chunk) {
+    private boolean biomeAtCenterFits(Structure structure, ChunkPos chunk) {
+        int x = chunk.getMiddleBlockX();
+        int z = chunk.getMiddleBlockZ();
+        int y = generator.getFirstOccupiedHeight(x, z, Heightmap.Types.WORLD_SURFACE_WG, heightAccessor, randomState);
+        return structure.biomes().contains(generator.getBiomeSource().getNoiseBiome(QuartPos.fromBlock(x),
+                QuartPos.fromBlock(y), QuartPos.fromBlock(z), randomState.sampler()));
+    }
+
+    /**
+     * The monument's own check on cached noises: it wants every biome within 29 blocks of the chunk's (9, 9) at sea level
+     * to be deep ocean, 3375 climate samples. Nearly all chunks fail on the 27 spread over the box that come first; those
+     * use the game's sampler, and the sampler with the caches takes over only while the two agree.
+     * Returns a biome of the surroundings when all pass, null when one does not.
+     */
+    @Nullable
+    private Holder<Biome> monumentSurrounding(ChunkPos chunk) {
         int x = chunk.getBlockX(9);
         int y = generator.getSeaLevel();
         int z = chunk.getBlockZ(9);
@@ -364,17 +437,31 @@ public final class RealStructures {
         int stepX = Math.max(1, (toX - fromX) / 2);
         int stepY = Math.max(1, (toY - fromY) / 2);
         int stepZ = Math.max(1, (toZ - fromZ) / 2);
+        boolean cached = true;
+        Holder<Biome> biome = null;
         for (int qx = fromX; qx <= toX; qx += stepX) {
             for (int qz = fromZ; qz <= toZ; qz += stepZ) {
                 for (int qy = fromY; qy <= toY; qy += stepY) {
-                    if (!generator.getBiomeSource().getNoiseBiome(qx, qy, qz, randomState.sampler())
-                            .is(BiomeTags.REQUIRED_OCEAN_MONUMENT_SURROUNDING)) {
-                        return false;
+                    biome = generator.getBiomeSource().getNoiseBiome(qx, qy, qz, randomState.sampler());
+                    if (!biome.is(BiomeTags.REQUIRED_OCEAN_MONUMENT_SURROUNDING)) {
+                        return null;
+                    }
+                    cached &= biome.equals(sampler.noiseBiome(qx, qy, qz));
+                }
+            }
+        }
+        for (int qx = fromX; qx <= toX; qx++) {
+            for (int qz = fromZ; qz <= toZ; qz++) {
+                for (int qy = fromY; qy <= toY; qy++) {
+                    Holder<Biome> found = cached ? sampler.noiseBiome(qx, qy, qz)
+                            : generator.getBiomeSource().getNoiseBiome(qx, qy, qz, randomState.sampler());
+                    if (!found.is(BiomeTags.REQUIRED_OCEAN_MONUMENT_SURROUNDING)) {
+                        return null;
                     }
                 }
             }
         }
-        return true;
+        return biome;
     }
 
     @Nullable
@@ -383,11 +470,10 @@ public final class RealStructures {
             return null;
         }
         try {
-            if (fine || profile != null) {
-                return placed.get(start, () -> place(start));
-            }
-            Built exact = placed.getIfPresent(start);
-            return exact != null ? exact : placedCoarse.get(start, () -> placeCoarse(start));
+            // Never the exact build for coarse columns, though it may be there already: a tile must not depend on what
+            // was built before it.
+            return fine || profile != null ? placed.get(start, () -> place(start))
+                    : placedCoarse.get(start, () -> placeCoarse(start));
         } catch (ExecutionException | RuntimeException e) {
             report("structure " + name(start.getStructure()), e);
             return null;
@@ -420,7 +506,7 @@ public final class RealStructures {
                 return false;
             }
             for (StructureStart start : found) {
-                if (shown(start) && placed.getIfPresent(start) == null && placedCoarse.getIfPresent(start) == null) {
+                if (shown(start) && (profile != null ? placed : placedCoarse).getIfPresent(start) == null) {
                     return false;
                 }
             }
@@ -638,7 +724,7 @@ public final class RealStructures {
         VirtualLevel level = new VirtualLevel(terrain, seed, minY, height, seaLevel, registries, dimensionType);
         placePieces(start, level);
         timings[3].add(System.nanoTime() - adaptDone);
-        Built result = new Built(name(structure), box, start.getChunkPos(), columns(box, level.writes()),
+        Built result = new Built(name(structure), box, start.getChunkPos(), columns(box, level.placed()),
                 groundMinX, groundMinZ, groundSize, 1, adapted);
         if (DhTurbo.DEBUG) {
             DhTurbo.LOGGER.debug("Built {} at {} in {} ms", name(structure), box.getCenter(),
@@ -687,7 +773,7 @@ public final class RealStructures {
         VirtualLevel level = new VirtualLevel(terrain, seed, minY, height, seaLevel, registries, dimensionType);
         placePieces(start, level);
         timings[3].add(System.nanoTime() - begin);
-        return new Built(name(start.getStructure()), box, start.getChunkPos(), columns(box, level.writes()),
+        return new Built(name(start.getStructure()), box, start.getChunkPos(), columns(box, level.placed()),
                 box.minX(), box.minZ(), 1, 1, null);
     }
 
@@ -757,7 +843,7 @@ public final class RealStructures {
         VirtualLevel level = new VirtualLevel(terrain, seed, minY, height, seaLevel, registries, dimensionType);
         placePieces(start, level);
         timings[3].add(System.nanoTime() - adaptDone);
-        return new Built(name(structure), box, start.getChunkPos(), columns(box, level.writes()),
+        return new Built(name(structure), box, start.getChunkPos(), columns(box, level.placed()),
                 groundMinX, groundMinZ, groundSize, cell, adapted);
     }
 
@@ -815,10 +901,11 @@ public final class RealStructures {
     private void placePieces(StructureStart start, VirtualLevel level) {
         BoundingBox box = start.getBoundingBox();
         Structure structure = start.getStructure();
+        level.seedRandom(start.getChunkPos().toLong());
         WorldgenRandom random = new WorldgenRandom(new XoroshiroRandomSource(0));
         int index = stepIndex.getOrDefault(structure, 0);
         int step = structure.step().ordinal();
-        List<StructurePiece> pieces = start.getPieces();
+        List<StructurePiece> pieces = unplacedPieces(start);
         BlockPos pivot = pivot(pieces);
         for (int chunkX = box.minX() >> 4; chunkX <= box.maxX() >> 4; chunkX++) {
             for (int chunkZ = box.minZ() >> 4; chunkZ <= box.maxZ() >> 4; chunkZ++) {
@@ -852,6 +939,21 @@ public final class RealStructures {
             }
         }
         failures.add(level.failures());
+    }
+
+    /**
+     * The pieces of a start as they were found. Pieces other than jigsaw ones move to the ground when first placed and
+     * remember it, and keep the chunk being placed in their settings: a second build (coarse after exact, or both at
+     * once on two threads) with the same objects stood on the first one's ground, or lost blocks. So the first build
+     * takes the start's own pieces, and any other finds the start again.
+     */
+    private List<StructurePiece> unplacedPieces(StructureStart start) {
+        List<StructurePiece> pieces = start.getPieces();
+        if (pieces.stream().allMatch(piece -> piece.getClass() == PoolElementStructurePiece.class)
+                || piecesTaken.putIfAbsent(start, Boolean.TRUE) == null) {
+            return pieces;
+        }
+        return start(Holder.direct(start.getStructure()), start.getChunkPos()).getPieces();
     }
 
     private String name(Structure structure) {
@@ -971,54 +1073,66 @@ public final class RealStructures {
     }
 
     /** The recorded blocks of a structure's box as columns of runs. */
-    private static Column[] columns(BoundingBox box, Long2ObjectMap<BlockState> writes) {
+    private static Column[] columns(BoundingBox box, PlacedBlocks placed) {
         int sizeX = box.getXSpan();
         int sizeZ = box.getZSpan();
-        // Y lists per column, then sorted runs.
-        Long2ObjectMap<List<long[]>> perColumn = new Long2ObjectOpenHashMap<>();
+        int[] placedCount = new int[1];
+        placed.forEach((x, y, z, state) -> placedCount[0]++);
+        // One number per block that sorts by column, then height, with the index of its state in the low bits.
+        long[] blocks = new long[placedCount[0]];
+        int[] used = new int[1];
         List<BlockState> states = new ArrayList<>();
-        Object2IntMap<BlockState> stateIds = new Object2IntOpenHashMap<>();
-        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
-        for (Long2ObjectMap.Entry<BlockState> entry : writes.long2ObjectEntrySet()) {
-            pos.set(entry.getLongKey());
-            int i = pos.getX() - box.minX();
-            int j = pos.getZ() - box.minZ();
+        Reference2IntOpenHashMap<BlockState> stateIds = new Reference2IntOpenHashMap<>();
+        stateIds.defaultReturnValue(-1);
+        placed.forEach((x, y, z, state) -> {
+            int i = x - box.minX();
+            int j = z - box.minZ();
             if (i < 0 || j < 0 || i >= sizeX || j >= sizeZ) {
-                continue;
+                return;
             }
-            int id = stateIds.computeIfAbsent(entry.getValue(), key -> {
-                states.add(entry.getValue());
-                return states.size() - 1;
-            });
-            perColumn.computeIfAbsent(i + (long) j * sizeX, key -> new ArrayList<>())
-                    .add(new long[]{pos.getY(), id});
-        }
+            int id = stateIds.getInt(state);
+            if (id < 0) {
+                id = states.size();
+                states.add(state);
+                stateIds.put(state, id);
+            }
+            // Heights fit in 12 bits (that is what a packed position has), states in 24.
+            blocks[used[0]++] = (long) (i + j * sizeX) << 36 | (long) (y + 2048) << 24 | id;
+        });
+        int count = used[0];
+        // All copied, and the structure is built: nobody reads its level any more.
+        placed.release();
+        Arrays.sort(blocks, 0, count);
         Column[] columns = new Column[sizeX * sizeZ];
-        for (Long2ObjectMap.Entry<List<long[]>> entry : perColumn.long2ObjectEntrySet()) {
-            List<long[]> blocks = entry.getValue();
-            blocks.sort((a, b) -> Long.compare(a[0], b[0]));
-            int[] bottoms = new int[blocks.size()];
-            int[] tops = new int[blocks.size()];
-            BlockState[] runStates = new BlockState[blocks.size()];
+        for (int from = 0; from < count; ) {
+            int column = (int) (blocks[from] >> 36);
+            int to = from;
             int runs = 0;
-            int top = Integer.MIN_VALUE;
-            for (long[] block : blocks) {
-                int y = (int) block[0];
-                BlockState state = states.get((int) block[1]);
-                if (runs > 0 && tops[runs - 1] == y && runStates[runs - 1] == state) {
-                    tops[runs - 1] = y + 1;
-                } else {
-                    bottoms[runs] = y;
-                    tops[runs] = y + 1;
-                    runStates[runs] = state;
+            for (long previous = -1; to < count && (int) (blocks[to] >> 36) == column; previous = blocks[to++]) {
+                // A run goes on with the same state one block higher.
+                if (to == from || blocks[to] - previous != 1 << 24) {
                     runs++;
                 }
-                if (!state.isAir()) {
+            }
+            int[] bottoms = new int[runs];
+            int[] tops = new int[runs];
+            BlockState[] runStates = new BlockState[runs];
+            int top = Integer.MIN_VALUE;
+            int run = -1;
+            for (int k = from; k < to; k++) {
+                int y = (int) (blocks[k] >> 24 & 0xFFF) - 2048;
+                if (k == from || blocks[k] - blocks[k - 1] != 1 << 24) {
+                    run++;
+                    bottoms[run] = y;
+                    runStates[run] = states.get((int) blocks[k] & 0xFFFFFF);
+                }
+                tops[run] = y + 1;
+                if (!runStates[run].isAir()) {
                     top = y + 1;
                 }
             }
-            columns[(int) entry.getLongKey()] = new Column(Arrays.copyOf(bottoms, runs), Arrays.copyOf(tops, runs),
-                    Arrays.copyOf(runStates, runs), top);
+            columns[column] = new Column(bottoms, tops, runStates, top);
+            from = to;
         }
         return columns;
     }

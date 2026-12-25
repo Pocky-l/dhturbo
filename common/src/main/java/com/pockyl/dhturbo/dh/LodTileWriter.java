@@ -71,9 +71,9 @@ public final class LodTileWriter implements AutoCloseable {
         this.stats = stats;
         this.players = players;
         RealStructures structures = builder.realStructures();
-        // Nothing is prepared while DH Turbo is switched off.
+        // Nothing is prepared while DH Turbo is switched off or holds itself back.
         this.prefetch = structures != null ? new StructurePrefetch(structures,
-                () -> Config.ENABLED.get() ? players.get() : List.of(), WorkerPool.get()) : null;
+                () -> Config.turbo() && WorkerPool.split() ? players.get() : List.of(), WorkerPool.get()) : null;
     }
 
     /** The column builder the tiles come from. */

@@ -1,9 +1,5 @@
 package com.pockyl.dhturbo.surface;
 
-import it.unimi.dsi.fastutil.longs.Long2IntMap;
-import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
-import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
-import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.Holder;
@@ -42,13 +38,17 @@ import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.level.entity.EntityTypeTest;
 import net.minecraft.world.level.gameevent.GameEvent;
 import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.minecraft.world.level.levelgen.placement.PlacedFeature;
+import net.minecraft.world.level.levelgen.placement.PlacementContext;
+import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.level.lighting.LevelLightEngine;
 import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.level.storage.LevelData;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.DiscreteVoxelShape;
 import net.minecraft.world.ticks.LevelTickAccess;
 import net.minecraft.world.ticks.TickPriority;
 
@@ -61,8 +61,8 @@ import org.jetbrains.annotations.Nullable;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 
@@ -100,6 +100,14 @@ final class VirtualLevel {
             return null;
         }
 
+        /**
+         * Whether the block is certainly rock of some kind, for terrain that needs longer to say which: many features
+         * only look for open space. False says nothing.
+         */
+        default boolean rockAt(int x, int y, int z) {
+            return false;
+        }
+
         /** The world's rock and fluid, for {@link #solid} terrain. */
         default BlockState rock() {
             return Blocks.STONE.defaultBlockState();
@@ -119,20 +127,27 @@ final class VirtualLevel {
     private final int seaLevel;
     private final RegistryAccess registries;
     private final DimensionType dimensionType;
-    private final Long2ObjectMap<BlockState> writes = new Long2ObjectOpenHashMap<>();
     /**
-     * Per column (x, z): one above the highest block placed there. Heightmaps include placed trees, like vanilla's,
-     * so a second tree drawn on an occupied spot lands on the first one's crown and fails its survival check instead
-     * of growing inside its trunk (that left jungle trees without logs and crashed vanilla's cocoa decorator).
+     * What was placed. Heightmaps include placed trees, like vanilla's, so a second tree drawn on an occupied spot lands
+     * on the first one's crown and fails its survival check instead of growing inside its trunk (that left jungle trees
+     * without logs and crashed vanilla's cocoa decorator).
      */
-    private final Long2IntMap placedTops = new Long2IntOpenHashMap();
+    private final PlacedBlocks placed;
+    private final Placements placements = new Placements(this);
+    private final TreeLeaves leaves = new TreeLeaves(this);
     /**
      * Answers {@code getChunk}: structure pieces mark fences, stairs and walls there for post-processing. Its own
-     * blocks are never read; one chunk serves every position.
+     * blocks are never read; one chunk serves every position. It must refuse its sections: ore features lock the
+     * section of every chunk they touch, and locking this one's twice froze the thread for good.
      */
     private ProtoChunk chunk;
     /** Placed features that threw here (counted for the stats line). */
     private int failures;
+    /**
+     * What {@code getRandom} answers. The game's is random every time (a desert pyramid picks its floor with it); here a
+     * tile built again has to come out the same.
+     */
+    private RandomSource random;
     /** The level features and structure pieces are placed on. */
     final WorldGenLevel view = new View();
 
@@ -145,10 +160,21 @@ final class VirtualLevel {
         this.seaLevel = seaLevel;
         this.registries = registries;
         this.dimensionType = dimensionType;
+        this.placed = new PlacedBlocks(minY, height);
     }
 
-    Long2ObjectMap<BlockState> writes() {
-        return writes;
+    /** Seeds {@code getRandom} for what is built here, so that not every structure of a world picks the same. */
+    void seedRandom(long salt) {
+        random = RandomSource.create(seed ^ salt);
+    }
+
+    Placements placements() {
+        return placements;
+    }
+
+    /** The placed blocks. */
+    PlacedBlocks placed() {
+        return placed;
     }
 
     /** Placed features that failed here so far. */
@@ -157,30 +183,68 @@ final class VirtualLevel {
     }
 
     BlockState blockState(BlockPos pos) {
-        BlockState written = writes.get(pos.asLong());
-        if (written != null) {
-            return written;
-        }
-        int y = pos.getY();
-        BlockState exact = terrain.block(pos.getX(), y, pos.getZ());
+        return blockState(pos.getX(), pos.getY(), pos.getZ());
+    }
+
+    BlockState blockState(int x, int y, int z) {
+        BlockState written = placed.get(x, y, z);
+        return written != null ? written : terrainState(x, y, z);
+    }
+
+    private BlockState terrainState(int x, int y, int z) {
+        BlockState exact = terrain.block(x, y, z);
         if (exact != null) {
             return exact;
         }
-        Boolean solid = terrain.solid(pos.getX(), y, pos.getZ());
+        Boolean solid = terrain.solid(x, y, z);
         if (solid != null) {
             return solid ? terrain.rock() : y < seaLevel ? terrain.fluid() : Blocks.AIR.defaultBlockState();
         }
-        int ground = terrain.ground(pos.getX(), pos.getZ());
+        int ground = terrain.ground(x, z);
         if (y < ground - 1) {
             return y < ground - 4 ? Blocks.STONE.defaultBlockState() : Blocks.DIRT.defaultBlockState();
         }
         if (y == ground - 1) {
-            return ground <= seaLevel ? Blocks.SAND.defaultBlockState() : terrain.top(pos.getX(), pos.getZ());
+            return ground <= seaLevel ? Blocks.SAND.defaultBlockState() : terrain.top(x, z);
         }
         return y < seaLevel ? Blocks.WATER.defaultBlockState() : Blocks.AIR.defaultBlockState();
     }
 
-    private int height(Heightmap.Types type, int x, int z) {
+    private boolean isAir(int x, int y, int z) {
+        BlockState written = placed.get(x, y, z);
+        return written != null ? written.isAir() : !terrain.rockAt(x, y, z) && terrainState(x, y, z).isAir();
+    }
+
+    /**
+     * {@code CountOnEveryLayerPlacement.findOnGroundYPosition}: the first open block above the {@code layer}-th floor
+     * from {@code top} down (bedrock is none), or {@code Integer.MAX_VALUE}.
+     */
+    int floor(int x, int top, int z, int layer) {
+        int passed = 0;
+        boolean openAbove = open(x, top, z);
+        for (int y = top - 1; y >= minY; y--) {
+            boolean open = open(x, y, z);
+            if (!open && openAbove && !blockState(x, y, z).is(Blocks.BEDROCK) && passed++ == layer) {
+                return y + 1;
+            }
+            openAbove = open;
+        }
+        return Integer.MAX_VALUE;
+    }
+
+    /** Air, water or lava. */
+    private boolean open(int x, int y, int z) {
+        BlockState state = placed.get(x, y, z);
+        if (state == null) {
+            if (terrain.rockAt(x, y, z)) {
+                return false;
+            }
+            state = terrainState(x, y, z);
+        }
+        return state.isAir() || state.is(Blocks.WATER) || state.is(Blocks.LAVA);
+    }
+
+    int height(Heightmap.Types type, int x, int z) {
         int ground = terrain.ground(x, z);
         int natural = switch (type) {
             case OCEAN_FLOOR, OCEAN_FLOOR_WG -> ground;
@@ -191,21 +255,15 @@ final class VirtualLevel {
             // two chunks would otherwise sink in the first and float in the second).
             return natural;
         }
-        return Math.max(natural, placedTops.getOrDefault(ChunkPos.asLong(x, z), Integer.MIN_VALUE));
+        return Math.max(natural, placed.top(x, z));
     }
 
     private void place(BlockPos pos, BlockState state) {
-        writes.put(pos.asLong(), state);
-        if (!state.isAir()) {
-            long column = ChunkPos.asLong(pos.getX(), pos.getZ());
-            if (pos.getY() + 1 > placedTops.getOrDefault(column, Integer.MIN_VALUE)) {
-                placedTops.put(column, pos.getY() + 1);
-            }
-        }
+        placed.set(pos.getX(), pos.getY(), pos.getZ(), state);
     }
 
     private void remove(BlockPos pos) {
-        writes.put(pos.asLong(), Blocks.AIR.defaultBlockState());
+        place(pos, Blocks.AIR.defaultBlockState());
     }
 
     /** Thrown when a feature or piece wants to spawn an entity; its blocks are placed by then. */
@@ -222,7 +280,7 @@ final class VirtualLevel {
 
     private ProtoChunk chunk() {
         if (chunk == null) {
-            chunk = WorldgenApi.protoChunk(ChunkPos.ZERO, LevelHeightAccessor.create(minY, height), registries);
+            chunk = WorldgenApi.standInChunk(LevelHeightAccessor.create(minY, height), registries, () -> unsupported("getSection"));
         }
         return chunk;
     }
@@ -236,11 +294,19 @@ final class VirtualLevel {
 
     /** The {@link WorldGenLevel} side of the virtual level. */
     final class View implements WorldGenLevel {
+        @Nullable
+        private PlacementContext context;
+
         // Blocks and fluids.
 
         @Override
         public BlockState getBlockState(BlockPos pos) {
             return blockState(pos);
+        }
+
+        @Override
+        public boolean isEmptyBlock(BlockPos pos) {
+            return isAir(pos.getX(), pos.getY(), pos.getZ());
         }
 
         @Override
@@ -375,7 +441,10 @@ final class VirtualLevel {
 
         @Override
         public RandomSource getRandom() {
-            return RandomSource.create();
+            if (random == null) {
+                random = RandomSource.create(seed);
+            }
+            return random;
         }
 
         @Override
@@ -622,13 +691,13 @@ final class VirtualLevel {
          * around its flower) carries on, and hooks of other mods that wrap every placement and log each failure
          * (Structure Essentials) never see it. A feature that never works here is left out after a few tries.
          */
-        boolean placeFeature(PlacedFeature feature, BooleanSupplier placement) {
+        boolean placeFeature(PlacedFeature feature, PlacementContext context, RandomSource random, BlockPos pos) {
             FailingFeatures.Record record = FailingFeatures.get(feature);
             if (record != null && record.leftOut()) {
                 return false;
             }
             try {
-                boolean placed = placement.getAsBoolean();
+                boolean placed = placements.place(feature, context, random, pos);
                 if (placed && record != null) {
                     // Only a placement counts: a try its filters turned away proves nothing.
                     record.worked();
@@ -642,6 +711,17 @@ final class VirtualLevel {
                 FailingFeatures.failed(feature, registries, e);
                 return false;
             }
+        }
+
+        PlacementContext context(ChunkGenerator generator) {
+            if (context == null || context.generator() != generator) {
+                context = new PlacementContext(this, generator, Optional.empty());
+            }
+            return context;
+        }
+
+        DiscreteVoxelShape settleTree(BoundingBox box, Set<BlockPos> logs, Set<BlockPos> decorations, Set<BlockPos> roots) {
+            return leaves.settle(box, logs, decorations, roots);
         }
 
         int failures() {

@@ -5,7 +5,7 @@ block runs from the bottom of the world to the top. This mod registers such a ge
 (`IDhApiWorldGenerator`, return type `API_DATA_SOURCES`) and fills the tiles without generating a single chunk. This
 page explains how, and how to check the result yourself.
 
-All source files named here are in `src/main/java/com/pockyl/dhturbo/`.
+All source files named here are in `common/src/main/java/com/pockyl/dhturbo/`.
 
 ## 1. Terrain height without chunks (`surface/SurfaceSampler`, `surface/SurfaceTile`)
 
@@ -105,6 +105,15 @@ every section to the running level's points of interest and light engine, so blo
 
 ## 7. Speed
 
+- **Flat copies of the game's worldgen** (`surface/noise`, `surface/SurfaceProgram`, `surface/JigsawAssembler`,
+  `surface/Placements`). The game describes terrain, surface and villages as trees of small objects, walked for every
+  block. They are translated once into flat tables and programs that give the same answers: shared parts are computed
+  once, noise stops as soon as the sign of the density is certain, a surface rule answers for a whole stretch of blocks.
+  Noise, biomes and surface rules are compared with the game's own on samples when a world loads; on any difference, say
+  because a mod changed them, the game's objects are used instead.
+- **Sharing the PC** (`dh/LoadGovernor`). With automatic threads the mod watches frame and tick times while it works. When
+  they get bad its workers step back behind the game's threads, then fewer of them run, and all return when that does not
+  help. It also holds fewer tiles at once when memory runs short.
 - One tile is split over every worker thread (fork-join), so a single request uses the whole CPU.
 - Structures, the most expensive part, are built once and cached.
 - **Prepared ahead** (`surface/StructurePrefetch`). Distant Horizons asks for tiles at its own pace (saving and
@@ -113,7 +122,8 @@ every section to the running level's points of interest and light engine, so blo
   that needs them later does not wait. It pauses while tiles are queued or half of the workers are busy.
 - **Horizon first** (`dh/HorizonFill`, `mixin/LodQuadTreeMixin`). A tile costs about the same at every detail level, so
   the coarsest tiles buy the most land. On ground without stored tiles (singleplayer) Distant Horizons is told to want
-  every section several levels coarser than it would: about 25 tiles cover the view. The wish comes down one level per
+  every section up to two levels coarser than it would (`MAX_PREVIEW_SHIFT`; starting five levels coarser put
+  32-block columns next to the player). The wish comes down one level per
   pass, once nearly all sections of the pass are on screen. Each pass halves the column width everywhere at once, so the near
   ground sharpens first, and tiles are ordered from a point ahead of the player, so what the player looks at comes first.
   A section replaces its parent when all four have terrain. Tiles a later pass replaces are previews: terrain and surface
@@ -192,9 +202,9 @@ Horizons threads, 6-core / 12-thread PC, 3 runs each in turns, medians. Seconds 
 |---|---|---|
 | Half of the land on screen | 3 or less | 11 |
 | 99% of the land on screen | 3 or less | 32 |
-| 95% of the picture as it ends up | 15 | 28 |
+| 95% of the picture as it ends up | 13.5 | 28 |
 
-Every tile is done after about 27 seconds. The first frames are coarse: 32-block columns for a moment. With a limit of 60 FPS
+Every tile is done after about 19 seconds. The first frames are at most two levels coarser than the finished ones, with no 32-block columns up front. With a limit of 60 FPS
 the frame rate stays at 58 (lowest 52).
 
 In Distant Horizons' own pipeline: `/dh pregen` on a dedicated server with Distant Horizons 3.3.3 (its 6 world
@@ -206,15 +216,18 @@ generator threads), 64 chunks around 0 0 (16 384 chunks, full detail), seed 2026
 
 | Generator | Time | Chunks per second | CPU time |
 |---|---|---|---|
-| This mod | 18 s | about 900 | 146 s |
+| This mod 1.7.0 | 6 s | about 2700 | 60 s |
+| This mod 1.6.8 | 16 s | about 1000 | 138 s |
+| This mod 1.6.0 | 18 s | about 900 | 146 s |
 | This mod 1.5.0 | 33 s | about 500 | 224 s |
 | Distant Horizons, default plan (real chunks) | 131 to 214 s | 77 to 125 | 821 to 1081 s |
 | Distant Horizons, `SURFACE_ONLY` (rough surface) | 164 to 197 s | 83 to 100 | 989 to 1137 s |
 
-Medians of six runs alternating with the old version, on a machine doing other work too; single runs vary by 20%. The
+1.7.0 and 1.6.8: medians of three runs each in turns, Distant Horizons 3.4.1. The others: medians of six runs in turns on a
+machine doing other work too; single runs vary by 20%. The
 Distant Horizons rows are the two runs we have, the faster one from 2026-10-16.
 
-Switch the mod off (`enabled = false`) and set Distant Horizons' `generatorPlan` for the other rows. Full detail is
+Switch the mod off (`generator = "DISTANT_HORIZONS"`) and set Distant Horizons' `generatorPlan` for the other rows. Full detail is
 the costliest part of the horizon; farther out the mod samples fewer columns, while the default plan still generates
 every chunk.
 
@@ -225,7 +238,7 @@ Filling the horizon around a player, without Distant Horizons (the generator alo
 ```
 
 fills the horizon around three fresh spawns the way Distant Horizons asks for it: tiles of 64 columns, finer near the
-player, nearest first, as many in flight as Distant Horizons allows. 6 worker threads in 1.5.0, 8 in this version, 4096
+player, nearest first, as many in flight as Distant Horizons allows. 6 worker threads in 1.5.0, 8 since 1.6.0, 4096
 blocks around the player:
 
 | | Horizon filled |
@@ -233,7 +246,8 @@ blocks around the player:
 | Terrain only (`structures = false`), 1.3.0 | 4.1-6.0 s |
 | With structures, first version | 12.9-15.2 s |
 | With structures, 1.5.0 | 7.4-9.6 s |
-| With structures, more trees and exact heights, this version | 5.1-8.7 s |
+| With structures, more trees and exact heights, 1.6.8 | 4.7-6.7 s |
+| 1.7.0 | 1.7-3.5 s |
 
 At Distant Horizons' pace in game (20 tiles a second here), the idle time prepares the structures ahead. Time per tile
 1-2 km out (detail 3): p95 310-710 ms without, 40-45 ms with it.

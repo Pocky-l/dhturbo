@@ -1,6 +1,5 @@
 package com.pockyl.dhturbo.surface;
 
-import it.unimi.dsi.fastutil.longs.Long2DoubleOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.LevelHeightAccessor;
@@ -23,9 +22,6 @@ import java.util.Arrays;
  * cell corners, the same terrain the distant tiles show. Caves and aquifers are not part of it.
  */
 final class SampledHeightGenerator extends NoiseBasedChunkGenerator {
-    /** Corner values per thread; reset when large (neighbouring calls share corners). */
-    private static final int CORNER_CACHE = 8192;
-
     private final SurfaceSampler sampler;
     /** Full column profiles for worlds without a single surface; null for height fields. */
     @Nullable
@@ -33,7 +29,7 @@ final class SampledHeightGenerator extends NoiseBasedChunkGenerator {
     private final ThreadLocal<ProfileTerrain.Columns[]> profileColumns = ThreadLocal.withInitial(() -> new ProfileTerrain.Columns[1]);
     private final BlockState defaultBlock;
     private final BlockState defaultFluid;
-    private final ThreadLocal<Long2DoubleOpenHashMap> corners = ThreadLocal.withInitial(Long2DoubleOpenHashMap::new);
+    private final ThreadLocal<CornerColumns> corners;
     /**
      * Heights found per thread, by column and kind: a village asks the same columns again for every piece it tries
      * there. Reset when large.
@@ -50,6 +46,7 @@ final class SampledHeightGenerator extends NoiseBasedChunkGenerator {
         NoiseGeneratorSettings settings = generator.generatorSettings().value();
         this.sampler = sampler;
         this.profile = profile;
+        this.corners = ThreadLocal.withInitial(() -> new CornerColumns(sampler));
         this.defaultBlock = settings.defaultBlock();
         this.defaultFluid = settings.defaultFluid();
     }
@@ -100,32 +97,20 @@ final class SampledHeightGenerator extends NoiseBasedChunkGenerator {
     }
 
     private int searchColumn(int x, int z, boolean caves) {
-        Long2DoubleOpenHashMap cache = corners.get();
-        if (cache.size() > CORNER_CACHE) {
-            cache.clear();
-        }
-        SurfaceSampler.CornerSource source = (cx, cy, cz) -> {
-            long key = BlockPos.asLong(cx, cy, cz);
-            double value = cache.getOrDefault(key, Double.NaN);
-            if (Double.isNaN(value)) {
-                value = sampler.realDensity(cx, cy, cz);
-                cache.put(key, value);
-            }
-            return value;
-        };
+        CornerColumns column = corners.get().at(x, z);
         int minY = sampler.minY();
         int maxY = sampler.maxY();
         int estimate = Math.clamp(sampler.surfaceHeight(x, z, sampler.seaLevel()), minY, maxY);
         int cell = sampler.cellHeight();
         if (caves) {
             int y = Math.min(estimate, maxY - 1);
-            if (sampler.blockDensity(x, y, z, source) > 0) {
-                while (y + 1 < maxY && sampler.blockDensity(x, y + 1, z, source) > 0) {
+            if (column.solid(y)) {
+                while (y + 1 < maxY && column.solid(y + 1)) {
                     y++;
                 }
                 return y + 1;
             }
-            while (y > minY && sampler.blockDensity(x, y - 1, z, source) <= 0) {
+            while (y > minY && !column.solid(y - 1)) {
                 y--;
             }
             return y;
@@ -133,7 +118,7 @@ final class SampledHeightGenerator extends NoiseBasedChunkGenerator {
         int from = Math.min(maxY - 1, estimate + cell);
         int to = Math.max(minY, estimate - cell - 1);
         for (int y = from; y >= to; y--) {
-            if (sampler.blockDensity(x, y, z, source) > 0) {
+            if (column.solid(y)) {
                 return y == from ? estimate : y + 1;
             }
         }

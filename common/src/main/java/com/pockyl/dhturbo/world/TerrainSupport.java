@@ -10,7 +10,10 @@ import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
 
 import com.pockyl.dhturbo.DhTurbo;
 import com.pockyl.dhturbo.platform.Platform;
+import com.pockyl.dhturbo.surface.BiomeLook;
 import com.pockyl.dhturbo.surface.ColumnBuilder;
+import com.pockyl.dhturbo.surface.FailingFeatures;
+import com.pockyl.dhturbo.surface.GroundCover;
 import com.pockyl.dhturbo.surface.ProfileTerrain;
 import com.pockyl.dhturbo.surface.SurfaceSampler;
 import com.pockyl.dhturbo.surface.TerrainCheck;
@@ -34,17 +37,34 @@ public final class TerrainSupport {
     /** Levels left to Distant Horizons on this server (the integrated one too), by dimension id, with the reason. */
     private static final Map<ResourceKey<Level>, String> LEFT_TO_DH = new ConcurrentHashMap<>();
     /** Whether clients may generate a level themselves: empty when yes, else the reason. Decided once per level. */
-    private static final Map<ServerLevel, Optional<String>> CLIENT_VERDICTS = Collections.synchronizedMap(new WeakHashMap<>());
+    private static final Map<ServerLevel, ClientVerdict> CLIENT_VERDICTS = Collections.synchronizedMap(new WeakHashMap<>());
 
     private TerrainSupport() {
+    }
+
+    /**
+     * Whether clients may generate a level themselves.
+     *
+     * @param problem   why not, or empty
+     * @param reference the level's real terrain at the checked places, null when it could not be read
+     */
+    public record ClientVerdict(Optional<String> problem, @Nullable TerrainCheck.Reference reference) {
     }
 
     public static void register() {
         Platform.INSTANCE.onServerStopped(() -> {
             LEFT_TO_DH.clear();
             CLIENT_VERDICTS.clear();
+            forgetWorld();
         });
         Platform.INSTANCE.onPlayerJoined(TerrainSupport::tellHost);
+    }
+
+    /** Lets go of what is kept per biome and feature: every world has its own, even the same world opened again. */
+    public static void forgetWorld() {
+        BiomeLook.forget();
+        GroundCover.forget();
+        FailingFeatures.forget();
     }
 
     /** Whoever runs the world hears why its distance looks different, without reading the log. */
@@ -89,40 +109,41 @@ public final class TerrainSupport {
     }
 
     /**
-     * Why players with this mod may not generate the level's distant terrain themselves, or empty when they may. A
+     * Whether players with this mod may generate the level's distant terrain themselves. A
      * client rebuilds the generator from the noise settings alone, without anything a terrain mod attaches to the
      * server's level, so that is what is checked. Decided on first use per level and logged when it fails.
      */
-    public static Optional<String> clientProblem(ServerLevel level) {
-        Optional<String> known = CLIENT_VERDICTS.get(level);
+    public static ClientVerdict clientVerdict(ServerLevel level) {
+        ClientVerdict known = CLIENT_VERDICTS.get(level);
         if (known != null) {
             return known;
         }
-        Optional<String> verdict = Optional.ofNullable(clientCheck(level));
+        ClientVerdict verdict = clientCheck(level);
         CLIENT_VERDICTS.put(level, verdict);
-        verdict.ifPresent(reason -> DhTurbo.LOGGER.warn(
+        verdict.problem().ifPresent(reason -> DhTurbo.LOGGER.warn(
                 "Players with DH Turbo do not generate {} themselves: {}. Distant Horizons provides its distant terrain",
                 level.dimension().identifier(), reason));
         return verdict;
     }
 
-    @Nullable
-    private static String clientCheck(ServerLevel level) {
+    private static ClientVerdict clientCheck(ServerLevel level) {
         ChunkGenerator generator = level.getChunkSource().getGenerator();
         String unreadable = TerrainCheck.unreadable(generator);
         if (unreadable != null) {
-            return unreadable;
+            return new ClientVerdict(Optional.of(unreadable), null);
         }
         NoiseBasedChunkGenerator noise = (NoiseBasedChunkGenerator) generator;
         try {
             SurfaceSampler sampler = new SurfaceSampler(level.registryAccess(), noise.generatorSettings().value(),
                     noise.getBiomeSource(), level.getSeed());
             ProfileTerrain profile = ColumnBuilder.profiled(level.dimensionType()) ? new ProfileTerrain(sampler) : null;
-            return TerrainCheck.run(sampler, profile, generator, level.getChunkSource().randomState(), level,
-                    level.getSeed()).reason();
+            TerrainCheck.Reference reference = TerrainCheck.reference(sampler.minY(), sampler.maxY(), profile != null,
+                    generator, level.getChunkSource().randomState(), level, level.getSeed());
+            return new ClientVerdict(Optional.ofNullable(
+                    TerrainCheck.compare(sampler, profile, reference, level.getSeed()).reason()), reference);
         } catch (RuntimeException e) {
             DhTurbo.LOGGER.warn("Could not check the terrain of {}", level.dimension().identifier(), e);
-            return "its terrain could not be checked";
+            return new ClientVerdict(Optional.of("its terrain could not be checked"), null);
         }
     }
 }
