@@ -15,6 +15,9 @@ import net.minecraft.tags.BiomeTags;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.biome.BiomeManager;
+import net.minecraft.world.level.biome.Climate;
+import net.minecraft.world.level.biome.MultiNoiseBiomeSourceParameterList;
 import net.minecraft.world.level.levelgen.structure.structures.JigsawStructure;
 import net.minecraft.world.level.levelgen.structure.Structure;
 import net.minecraft.world.level.levelgen.structure.StructureStart;
@@ -85,7 +88,11 @@ import com.pockyl.dhturbo.surface.SurfaceDetail;
 import com.pockyl.dhturbo.surface.SurfaceSampler;
 import com.pockyl.dhturbo.surface.SurfaceTile;
 import com.pockyl.dhturbo.surface.TerrainCheck;
+import com.pockyl.dhturbo.surface.VanillaSurface;
 import com.pockyl.dhturbo.surface.VirtualLevels;
+import com.pockyl.dhturbo.surface.noise.BiomeIndex;
+import com.pockyl.dhturbo.surface.noise.DensityCompiler;
+import com.pockyl.dhturbo.surface.noise.Node;
 import com.pockyl.dhturbo.world.LevelGenInfo;
 import com.pockyl.dhturbo.world.TerrainSupport;
 import com.pockyl.dhturbo.world.WorldgenLoader;
@@ -1519,6 +1526,107 @@ public final class ModGameTests {
                 == Config.Generator.DISTANT_HORIZONS, "Switched off before, on after the update");
         helper.assertTrue(OldConfig.generator(List.of("enabled = true")) == Config.Generator.TURBO, "Switched on before");
         helper.assertTrue(OldConfig.generator(List.of("generator = \"NONE\"")) == Config.Generator.TURBO, "No old switch");
+        helper.succeed();
+    }
+
+    /** The compiled terrain noise must be vanilla's bit for bit, its bounds must hold, in every kind of world. */
+    @GameTest(template = "empty", timeoutTicks = 2400)
+    public static void compiledNoiseMatchesVanilla(GameTestHelper helper) {
+        RegistryAccess registries = helper.getLevel().registryAccess();
+        for (ResourceKey<NoiseGeneratorSettings> key : List.of(NoiseGeneratorSettings.OVERWORLD,
+                NoiseGeneratorSettings.AMPLIFIED, NoiseGeneratorSettings.LARGE_BIOMES, NoiseGeneratorSettings.NETHER,
+                NoiseGeneratorSettings.END, NoiseGeneratorSettings.CAVES, NoiseGeneratorSettings.FLOATING_ISLANDS)) {
+            NoiseGeneratorSettings settings = registries.registryOrThrow(Registries.NOISE_SETTINGS).getOrThrow(key);
+            NoiseRouter router = RandomState.create(settings, registries.lookupOrThrow(Registries.NOISE), SEED).router();
+            DensityCompiler.Session session = new DensityCompiler().session();
+            RandomSource random = RandomSource.create(5);
+            for (DensityFunction function : List.of(router.finalDensity(), router.initialDensityWithoutJaggedness(),
+                    router.temperature(), router.vegetation(), router.continents(), router.erosion(), router.depth(),
+                    router.ridges())) {
+                Node vanilla = session.uncompiled(SurfaceSampler.columnCached(function));
+                Node compiled = session.compile(function);
+                for (int column = 0; column < 400; column++) {
+                    int reach = column % 4 == 0 ? 29_000_000 : 20_000;
+                    int x = random.nextInt(2 * reach) - reach;
+                    int z = random.nextInt(2 * reach) - reach;
+                    for (int level = 0; level < 8; level++) {
+                        int y = settings.noiseSettings().minY() + random.nextInt(settings.noiseSettings().height());
+                        if (!compiled.agrees(vanilla, x, y, z)
+                                || compiled.positive(x, y + 8, z) != vanilla.at(x, y + 8, z) > 0) {
+                            helper.fail(key.location() + ": a compiled density differs at " + x + " " + y + " " + z);
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+        helper.succeed();
+    }
+
+    /** The flat biome index must answer like vanilla's search, also exactly between biomes, where the last answer decides. */
+    @GameTest(template = "empty", timeoutTicks = 2400)
+    public static void biomeIndexMatchesVanilla(GameTestHelper helper) {
+        RegistryAccess registries = helper.getLevel().registryAccess();
+        for (ResourceKey<MultiNoiseBiomeSourceParameterList> key : List.of(MultiNoiseBiomeSourceParameterLists.OVERWORLD,
+                MultiNoiseBiomeSourceParameterLists.NETHER)) {
+            Climate.ParameterList<Holder<Biome>> list = new Climate.ParameterList<>(registries
+                    .registryOrThrow(Registries.MULTI_NOISE_BIOME_SOURCE_PARAMETER_LIST).getOrThrow(key).parameters().values());
+            BiomeIndex.Search<Holder<Biome>> search = BiomeIndex.of(list).search();
+            RandomSource random = RandomSource.create(6);
+            long[] point = new long[6];
+            for (int i = 0; i < 100_000; i++) {
+                Climate.ParameterPoint corner = list.values().get(random.nextInt(list.values().size())).getFirst();
+                List<Climate.Parameter> edges = List.of(corner.temperature(), corner.humidity(), corner.continentalness(),
+                        corner.erosion(), corner.depth(), corner.weirdness());
+                for (int d = 0; d < point.length; d++) {
+                    // Steps along one axis like a walk through the world, every fourth value on the edge of a biome.
+                    if (random.nextInt(4) == 0) {
+                        point[d] = random.nextInt(4) == 0 ? random.nextInt(30_000) - 15_000
+                                : random.nextBoolean() ? edges.get(d).min() : edges.get(d).max();
+                    }
+                }
+                Holder<Biome> expected = list.findValue(new Climate.TargetPoint(point[0], point[1], point[2], point[3],
+                        point[4], point[5]));
+                if (search.find(point[0], point[1], point[2], point[3], point[4], point[5]) != expected) {
+                    helper.fail(key.location() + ": another biome at " + Arrays.toString(point));
+                    return;
+                }
+            }
+        }
+        helper.succeed();
+    }
+
+    /**
+     * Vanilla's surface rules must run as our own program (its constructor compares it with the game's rules on samples
+     * of every biome and falls back to them, which nobody would notice but by the speed), and the biome of a block must
+     * be the one the level's own fuzzy zoom gives.
+     */
+    @GameTest(template = "empty")
+    public static void surfaceRulesAreTranslated(GameTestHelper helper) {
+        RegistryAccess registries = helper.getLevel().registryAccess();
+        var presets = registries.registryOrThrow(Registries.MULTI_NOISE_BIOME_SOURCE_PARAMETER_LIST);
+        var settings = registries.registryOrThrow(Registries.NOISE_SETTINGS);
+        List<NoiseBasedChunkGenerator> generators = List.of(overworldGenerator(registries),
+                new NoiseBasedChunkGenerator(MultiNoiseBiomeSource.createFromPreset(
+                        presets.getHolderOrThrow(MultiNoiseBiomeSourceParameterLists.NETHER)),
+                        settings.getHolderOrThrow(NoiseGeneratorSettings.NETHER)),
+                new NoiseBasedChunkGenerator(TheEndBiomeSource.create(registries.lookupOrThrow(Registries.BIOME)),
+                        settings.getHolderOrThrow(NoiseGeneratorSettings.END)));
+        Random random = new Random(5);
+        for (NoiseBasedChunkGenerator generator : generators) {
+            NoiseGeneratorSettings noise = generator.generatorSettings().value();
+            SurfaceSampler sampler = new SurfaceSampler(registries, noise, generator.getBiomeSource(), SEED);
+            VanillaSurface surface = new VanillaSurface(generator, sampler, registries, SEED);
+            helper.assertTrue(surface.translated(), "the surface rules fell back to the game's objects");
+            BiomeManager level = new BiomeManager(sampler::noiseBiome, BiomeManager.obfuscateSeed(SEED));
+            for (int n = 0; n < 2000; n++) {
+                BlockPos pos = new BlockPos(random.nextInt(8000) - 4000, random.nextInt(sampler.minY(), sampler.maxY()),
+                        random.nextInt(8000) - 4000);
+                VanillaSurface.Pass pass = surface.pass(pos.getX(), pos.getZ(), (x, z) -> 64, n % 2 == 0);
+                Holder<Biome> biome = pass.biome(pos.getX(), pos.getY(), pos.getZ());
+                helper.assertTrue(biome == level.getBiome(pos), "biome at " + pos + " is " + biome.getRegisteredName());
+            }
+        }
         helper.succeed();
     }
 }

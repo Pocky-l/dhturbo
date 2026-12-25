@@ -71,7 +71,7 @@ public final class ProfileTerrain {
                     break;
                 }
                 double value = low + (high - low) * dy / cellHeight;
-                solid[y] = sampler.finalDensity(value, x, minY + y, z) > 0;
+                solid[y] = sampler.solid(value, x, minY + y, z);
             }
         }
         return solid;

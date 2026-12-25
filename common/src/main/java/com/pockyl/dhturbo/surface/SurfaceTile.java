@@ -6,6 +6,7 @@ import net.minecraft.world.level.biome.Biome;
 import com.pockyl.dhturbo.dh.WorkerPool;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.ForkJoinTask;
 import java.util.concurrent.RecursiveAction;
@@ -124,16 +125,28 @@ public final class SurfaceTile {
         // On the cell lattice (detailed tiles) columns between corners get vanilla's own interpolation of the density.
         boolean cellLattice = interpolate && step * spacing == CELL_WIDTH;
         if (cellLattice) {
-            List<Runnable> corners = new ArrayList<>();
-            for (int first = 0; first < samples; first += BAND_ROWS) {
-                int from = first;
-                int to = Math.min(samples, first + BAND_ROWS);
-                corners.add(() -> lattice.sampleCorners(sampler, minX, minZ, step * spacing, from, to));
-            }
-            run(corners);
+            lattice.prepareCorners(sampler);
         }
 
-        for (int j = 0; j < width; j++) {
+        List<Runnable> rows = new ArrayList<>();
+        for (int first = 0; first < width; first += BAND_ROWS * step) {
+            int from = first;
+            int to = Math.min(width, first + BAND_ROWS * step);
+            rows.add(() -> tile.fill(sampler, lattice, step, cellLattice, from, to));
+        }
+        if (cellLattice) {
+            run(rows);
+        } else {
+            // Only lerps: not worth handing out.
+            rows.forEach(Runnable::run);
+        }
+        return tile;
+    }
+
+    /** Heights and biomes of the rows between lattice samples {@code step} columns apart. */
+    private void fill(SurfaceSampler sampler, Lattice lattice, int step, boolean cellLattice, int fromRow, int toRow) {
+        int samples = lattice.samples;
+        for (int j = fromRow; j < toRow; j++) {
             int sj = j / step;
             int nextJ = Math.min(sj + 1, samples - 1);
             double fz = (double) (j - sj * step) / step;
@@ -144,7 +157,7 @@ public final class SurfaceTile {
                 int height = Integer.MIN_VALUE;
                 if (cellLattice) {
                     // Corners too: their search ran without caves, vanilla's value at the corner has them.
-                    height = lattice.interpolatedHeight(sampler.cellHeight(), si, sj, nextI, nextJ, fx, fz);
+                    height = lattice.interpolatedHeight(sampler, minX, minZ, si, sj, nextI, nextJ, fx, fz);
                 }
                 if (height == Integer.MIN_VALUE && fx == 0 && fz == 0) {
                     height = lattice.height(si, sj);
@@ -154,14 +167,13 @@ public final class SurfaceTile {
                     double bottom = lerp(fx, lattice.height(si, nextJ), lattice.height(nextI, nextJ));
                     height = (int) Math.round(lerp(fz, top, bottom));
                 }
-                tile.heights[i + j * width] = height;
+                heights[i + j * width] = height;
                 // On the cell lattice every sample is the corner of a vanilla biome quart (4x4 blocks): the column takes
                 // its own quart's biome. Wider lattices take the nearest sample.
-                tile.biomes[i + j * width] = cellLattice ? lattice.biome(si, sj)
+                biomes[i + j * width] = cellLattice ? lattice.biome(si, sj)
                         : lattice.biome(fx < 0.5 ? si : nextI, fz < 0.5 ? sj : nextJ);
             }
         }
-        return tile;
     }
 
     /** Runs the tasks in parallel when called from a fork-join worker that may take others, otherwise one after another. */
@@ -191,7 +203,7 @@ public final class SurfaceTile {
         private final int samples;
         private final int[] heights;
         private final Holder<Biome>[] biomes;
-        /** Per corner: density on cell-corner levels from {@code levelBase} up (see {@link #sampleCorners}). */
+        /** Per corner: density on cell-corner levels from {@code levelBase} up (see {@link #prepareCorners}). */
         private final double[][] densities;
         private final int[] levelBase;
 
@@ -205,13 +217,14 @@ public final class SurfaceTile {
         }
 
         /**
-         * Samples the density of every corner on the cell levels the surface can cross in the four cells around it:
-         * from the cell holding the lowest neighbouring surface to the one above the highest.
+         * Makes room for the density of every corner on the cell levels the surface can cross in the four cells around
+         * it: from the cell holding the lowest neighbouring surface to the one above the highest. The values are
+         * computed when a column first needs them, many never are.
          */
-        void sampleCorners(SurfaceSampler sampler, int minX, int minZ, int blockStep, int fromRow, int toRow) {
+        void prepareCorners(SurfaceSampler sampler) {
             int cell = sampler.cellHeight();
             int minY = sampler.minY();
-            for (int sj = fromRow; sj < toRow; sj++) {
+            for (int sj = 0; sj < samples; sj++) {
                 for (int si = 0; si < samples; si++) {
                     int low = Integer.MAX_VALUE;
                     int high = Integer.MIN_VALUE;
@@ -223,13 +236,8 @@ public final class SurfaceTile {
                     }
                     int base = level(low - 1, minY, cell);
                     int top = level(high - 1, minY, cell) + cell;
-                    int count = (top - base) / cell + 1;
-                    double[] values = new double[count];
-                    int x = minX + si * blockStep;
-                    int z = minZ + sj * blockStep;
-                    for (int k = 0; k < count; k++) {
-                        values[k] = sampler.realDensity(x, base + k * cell, z);
-                    }
+                    double[] values = new double[(top - base) / cell + 1];
+                    Arrays.fill(values, Double.NaN);
                     densities[si + sj * samples] = values;
                     levelBase[si + sj * samples] = base;
                 }
@@ -241,25 +249,28 @@ public final class SurfaceTile {
          * linearly between cell levels; the surface is the first non-solid block above the highest solid level.
          * Returns {@code Integer.MIN_VALUE} when the corners do not bracket the surface (then heights are lerped).
          */
-        int interpolatedHeight(int cell, int si, int sj, int ni, int nj, double fx, double fz) {
-            int[] corners = {si + sj * samples, ni + sj * samples, si + nj * samples, ni + nj * samples};
-            double[] weights = {(1 - fx) * (1 - fz), fx * (1 - fz), (1 - fx) * fz, fx * fz};
-            int base = Integer.MIN_VALUE;
-            int top = Integer.MAX_VALUE;
-            for (int corner : corners) {
-                base = Math.max(base, levelBase[corner]);
-                top = Math.min(top, levelBase[corner] + (densities[corner].length - 1) * cell);
-            }
+        int interpolatedHeight(SurfaceSampler sampler, int minX, int minZ, int si, int sj, int ni, int nj,
+                               double fx, double fz) {
+            int c00 = si + sj * samples;
+            int c10 = ni + sj * samples;
+            int c01 = si + nj * samples;
+            int c11 = ni + nj * samples;
+            int cell = sampler.cellHeight();
+            int base = Math.max(Math.max(levelBase[c00], levelBase[c10]), Math.max(levelBase[c01], levelBase[c11]));
+            int top = Math.min(Math.min(top(c00, cell), top(c10, cell)), Math.min(top(c01, cell), top(c11, cell)));
             if (top < base + cell) {
                 return Integer.MIN_VALUE;
             }
-            double above = density(corners, weights, top, cell);
-            if (above > 0) {
-                return Integer.MIN_VALUE;
-            }
-            for (int y = top - cell; y >= base; y -= cell) {
-                double value = density(corners, weights, y, cell);
+            double above = 0;
+            for (int y = top; y >= base; y -= cell) {
+                double value = (1 - fx) * (1 - fz) * density(sampler, minX, minZ, c00, y, cell)
+                        + fx * (1 - fz) * density(sampler, minX, minZ, c10, y, cell)
+                        + (1 - fx) * fz * density(sampler, minX, minZ, c01, y, cell)
+                        + fx * fz * density(sampler, minX, minZ, c11, y, cell);
                 if (value > 0) {
+                    if (y == top) {
+                        return Integer.MIN_VALUE;
+                    }
                     double blocks = value / (value - above) * cell;
                     return y + Math.min(cell, (int) Math.ceil(blocks));
                 }
@@ -268,13 +279,20 @@ public final class SurfaceTile {
             return Integer.MIN_VALUE;
         }
 
-        private double density(int[] corners, double[] weights, int y, int cell) {
-            double sum = 0;
-            for (int c = 0; c < corners.length; c++) {
-                int corner = corners[c];
-                sum += weights[c] * densities[corner][(y - levelBase[corner]) / cell];
+        private int top(int corner, int cell) {
+            return levelBase[corner] + (densities[corner].length - 1) * cell;
+        }
+
+        /** Rows computed in parallel share corners: both may compute the same one, to the same value. */
+        private double density(SurfaceSampler sampler, int minX, int minZ, int corner, int y, int cell) {
+            double[] values = densities[corner];
+            int level = (y - levelBase[corner]) / cell;
+            double value = values[level];
+            if (Double.isNaN(value)) {
+                value = sampler.realDensity(minX + corner % samples * CELL_WIDTH, y, minZ + corner / samples * CELL_WIDTH);
+                values[level] = value;
             }
-            return sum;
+            return value;
         }
 
         private static int level(int y, int minY, int cell) {

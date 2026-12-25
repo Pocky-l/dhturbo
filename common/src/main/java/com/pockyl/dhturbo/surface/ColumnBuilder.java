@@ -20,7 +20,11 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.function.UnaryOperator;
 
 /**
@@ -43,15 +47,6 @@ public final class ColumnBuilder {
     /** A run of one block in a column, bottom (inclusive) to top (exclusive), relative to the bottom of the level. */
     public record Layer(BlockState state, int skyLight, int bottom, int top) {
     }
-
-    /**
-     * Where a column's small plant comes from: the replayed vegetation ({@code replayed}, the plant or null when the
-     * game put none there) or {@link GroundCover}'s hash placement.
-     */
-    private record Plants(boolean replayed, @Nullable BlockState plant) {
-    }
-
-    private static final Plants HASHED = new Plants(false, null);
 
     /** Receives the columns of a tile; the layer list is reused between calls. */
     public interface Sink {
@@ -275,8 +270,8 @@ public final class ColumnBuilder {
         }
         lap = BuildProfile.lap(Stage.STRUCTURES, lap);
         // Full-detail tiles run the surface rules once, over the area: trees check the ground they make.
-        VanillaSurface.Column[] ruled = replay && spacing == 1 && vanillaSurface != null ? ruledArea(area) : null;
-        BlockState[] tops = ruled != null ? tops(area, ruled) : null;
+        BlockState[] tops = replay && spacing == 1 && vanillaSurface != null ? new BlockState[area.width * area.width] : null;
+        VanillaSurface.Column[] ruled = tops != null ? ruledArea(area, margin, tops) : null;
         lap = BuildProfile.lap(Stage.TOPS, lap);
         RealTrees.TileTrees trees = replay ? realTrees.plant(area, minX, minZ, width, tops) : null;
         lap = BuildProfile.lap(Stage.TREES, lap);
@@ -293,6 +288,9 @@ public final class ColumnBuilder {
         @SuppressWarnings("unchecked")
         Holder<Biome>[] columnBiomes = (Holder<Biome>[]) new Holder[width * width];
         int edge = margin;
+        // The game's own plants when the vegetation was replayed; otherwise placed by hash.
+        boolean replayedPlants = trees != null && realTrees.plants();
+        Map<Holder<Biome>, BiomeLook> looks = fakeTrees ? looks(area, margin, trees != null) : Map.of();
         List<Runnable> bands = new ArrayList<>();
         for (int first = 0; first < width; first += BAND_ROWS) {
             int from = first;
@@ -318,9 +316,9 @@ public final class ColumnBuilder {
                             treeTop = trees.tops()[i + j * width];
                             realPlant = trees.plants()[i + j * width];
                         }
-                        if (trees == null ? fakeTrees
-                                : canopy == null && !realTrees.replaysTrees(area.biome(i + edge, j + edge))) {
-                            canopy = FakeTrees.at(seed, x, z, spacing, distantTrees(area.biome(i + edge, j + edge)));
+                        if (canopy == null) {
+                            BiomeLook look = looks.get(area.biome(i + edge, j + edge));
+                            canopy = look != null ? FakeTrees.at(seed, x, z, spacing, look) : null;
                         }
                         RealStructures.Column structure = structures.isEmpty() ? null
                                 : RealStructures.columnFor(structures, x, z, spacing);
@@ -331,8 +329,6 @@ public final class ColumnBuilder {
                             treeTop = null;
                             realPlant = null;
                         }
-                        // The game's own plants when the vegetation was replayed; otherwise placed by hash.
-                        Plants plants = trees != null && realTrees.plants() ? new Plants(true, realPlant) : HASHED;
                         RealLakes.Lake lake = lakes != null ? lakes[i + j * width] : null;
                         Holder<Biome> columnBiome = area.biome(i + edge, j + edge);
                         if (lake != null && !covered) {
@@ -343,7 +339,8 @@ public final class ColumnBuilder {
                             if (made != null) {
                                 columnBiome = made.biome();
                             }
-                            column(points, x, z, area, i + edge, j + edge, canopy, treeTop, made, covered, plants);
+                            column(points, x, z, area, i + edge, j + edge, canopy, treeTop, made, covered,
+                                    replayedPlants, realPlant);
                         }
                         columnBiomes[i + j * width] = columnBiome;
                         if (structure != null) {
@@ -426,11 +423,13 @@ public final class ColumnBuilder {
             });
         }
         SurfaceTile.run(bands);
+        lap = BuildProfile.lap(Stage.COLUMNS, lap);
         for (int i = 0; i < width; i++) {
             for (int j = 0; j < width; j++) {
                 sink.column(i, j, biomes[i + j * width], columns[i + j * width]);
             }
         }
+        BuildProfile.lap(Stage.SINK, lap);
         return failures;
     }
 
@@ -517,13 +516,15 @@ public final class ColumnBuilder {
      *
      * @param canopy  tree over the column, or null
      * @param treeTop top block the trees replaced (podzol under giant spruces), or null
+     * @param replayedPlants whether the vegetation was replayed: then {@code realPlant} stands here (null: none), otherwise
+     *                       {@link GroundCover} places one by hash
      */
     private void column(List<Layer> points, int x, int z, SurfaceTile area, int i, int j,
                         FakeTrees.Canopy canopy, BlockState treeTop, @Nullable VanillaSurface.Column ruled, boolean covered,
-                        Plants plants) {
+                        boolean replayedPlants, @Nullable BlockState realPlant) {
         int ground = area.height(i, j);
         if (ruled != null) {
-            ruledColumn(points, x, z, area, i, j, canopy, treeTop, ruled, covered, plants);
+            ruledColumn(points, x, z, area, i, j, canopy, treeTop, ruled, covered, replayedPlants, realPlant);
             return;
         }
         // The level's own holder: on a client only it carries biome tags (they come from the server).
@@ -572,8 +573,8 @@ public final class ColumnBuilder {
             layers(points, overworld ? biome : null, look, surface, groundRel);
         }
         int airFrom = groundRel;
-        BlockState replayedPlant = plants.replayed() && groundCover && overworld && canopy == null && !covered
-                && groundRel + 1 < top ? plants.plant() : null;
+        BlockState replayedPlant = replayedPlants && groundCover && overworld && canopy == null && !covered
+                && groundRel + 1 < top ? realPlant : null;
         // Vanilla's snow does not settle where a plant stands.
         boolean groundSnow = overworld && canopy == null && !covered && replayedPlant == null && groundRel + 1 < top
                 && SurfaceDetail.snowLayerOn(biome, surface, x, ground, z, sampler.seaLevel());
@@ -581,7 +582,7 @@ public final class ColumnBuilder {
             points.add(new Layer(SNOW_LAYER, MAX_LIGHT, groundRel, groundRel + 1));
             airFrom = groundRel + 1;
         }
-        BlockState plant = plants.replayed() ? replayedPlant
+        BlockState plant = replayedPlants ? replayedPlant
                 : groundCover && overworld && canopy == null && !covered && !groundSnow && groundRel + 1 < top
                 ? GroundCover.at(seed, x, ground, z, area.biome(i, j), biome, surface)
                 : null;
@@ -598,23 +599,37 @@ public final class ColumnBuilder {
         }
     }
 
-    /** The top block of every column of an area as the surface rules made it, null where it is water. */
-    private BlockState[] tops(SurfaceTile area, VanillaSurface.Column[] ruled) {
-        BlockState[] tops = new BlockState[ruled.length];
-        int seaLevel = sampler.seaLevel();
-        for (int n = 0; n < ruled.length; n++) {
-            VanillaSurface.Column column = ruled[n];
-            if (area.heights[n] >= seaLevel && column.top() > column.bottom()) {
-                tops[n] = column.at(column.top() - 1);
+    /**
+     * What the trees of the tile's biomes look like, for the biomes whose trees are drawn and not replayed. Looked up
+     * before the columns: learning the trees of a biome runs tasks on the pool, and a band waiting for them would take
+     * up other bands in the middle of its own column.
+     */
+    private Map<Holder<Biome>, BiomeLook> looks(SurfaceTile area, int margin, boolean replay) {
+        Map<Holder<Biome>, BiomeLook> looks = new HashMap<>();
+        Set<Holder<Biome>> seen = new HashSet<>();
+        Holder<Biome> last = null;
+        for (int j = margin; j < area.width - margin; j++) {
+            for (int i = margin; i < area.width - margin; i++) {
+                Holder<Biome> biome = area.biome(i, j);
+                if (biome != last && seen.add(biome) && !(replay && realTrees.replaysTrees(biome))) {
+                    looks.put(biome, distantTrees(biome));
+                }
+                last = biome;
             }
         }
-        return tops;
+        return looks;
     }
 
-    /** The world's surface rules over every column of a full-detail area. */
-    private VanillaSurface.Column[] ruledArea(SurfaceTile area) {
+    /**
+     * The world's surface rules over every column of the tile in the middle of a full-detail area. Around it, trees
+     * only ask for the block they would stand on.
+     *
+     * @param tops gets the top block of every column of the area, null where it is water
+     */
+    private VanillaSurface.Column[] ruledArea(SurfaceTile area, int margin, BlockState[] tops) {
         VanillaSurface.Column[] ruled = new VanillaSurface.Column[area.width * area.width];
         int seaLevel = sampler.seaLevel();
+        int end = area.width - margin;
         List<Runnable> bands = new ArrayList<>();
         for (int first = 0; first < area.width; first += BAND_ROWS) {
             int from = first;
@@ -624,7 +639,17 @@ public final class ColumnBuilder {
                         (x, z) -> Math.max(area.heightAt(x, z), seaLevel), true);
                 for (int j = from; j < to; j++) {
                     for (int i = 0; i < area.width; i++) {
-                        ruled[i + j * area.width] = rules.column(area.minX + i, area.minZ + j, area.height(i, j)).copy();
+                        int n = i + j * area.width;
+                        int ground = area.heights[n];
+                        if (i >= margin && i < end && j >= margin && j < end) {
+                            VanillaSurface.Column column = rules.column(area.minX + i, area.minZ + j, ground).copy();
+                            ruled[n] = column;
+                            if (ground >= seaLevel && column.top() > column.bottom()) {
+                                tops[n] = column.at(column.top() - 1);
+                            }
+                        } else if (ground >= seaLevel) {
+                            tops[n] = rules.top(area.minX + i, area.minZ + j, ground);
+                        }
                     }
                 }
             });
@@ -655,7 +680,7 @@ public final class ColumnBuilder {
      */
     private void ruledColumn(List<Layer> points, int x, int z, SurfaceTile area, int i, int j,
                              FakeTrees.Canopy canopy, BlockState treeTop, VanillaSurface.Column column,
-                             boolean covered, Plants plants) {
+                             boolean covered, boolean replayedPlants, @Nullable BlockState realPlant) {
         Holder<Biome> biome = levelBiome.apply(column.biome());
         int minY = sampler.minY();
         int top = levelTop;
@@ -700,8 +725,8 @@ public final class ColumnBuilder {
             return;
         }
         int ground = columnTop;
-        BlockState replayedPlant = plants.replayed() && groundCover && canopy == null && !covered && groundRel + 1 < top
-                ? plants.plant() : null;
+        BlockState replayedPlant = replayedPlants && groundCover && canopy == null && !covered && groundRel + 1 < top
+                ? realPlant : null;
         // Vanilla's snow does not settle where a plant stands.
         boolean groundSnow = canopy == null && !covered && replayedPlant == null && groundRel + 1 < top
                 && SurfaceDetail.snowLayerOn(biome, surfaceBlock, x, ground, z, sampler.seaLevel());
@@ -709,7 +734,7 @@ public final class ColumnBuilder {
             points.add(new Layer(SNOW_LAYER, MAX_LIGHT, groundRel, groundRel + 1));
             airFrom = groundRel + 1;
         }
-        BlockState plant = plants.replayed() ? replayedPlant
+        BlockState plant = replayedPlants ? replayedPlant
                 : groundCover && canopy == null && !covered && !groundSnow && groundRel + 1 < top
                 ? GroundCover.at(seed, x, ground, z, area.biome(i, j), biome, surfaceBlock)
                 : null;
