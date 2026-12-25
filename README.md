@@ -184,6 +184,15 @@ The jar is written to `build/libs/`. `./gradlew runGameTestServer` runs the game
   </tr>
 </table>
 
+**🎄 Decoration**
+
+<table>
+  <tr>
+    <td width="56"><a href="https://www.curseforge.com/minecraft/mc-mods/deck-the-fir"><img src="docs/more-mods/deck_the_fir.png" width="48" alt="Deck the Fir"></a></td>
+    <td><a href="https://www.curseforge.com/minecraft/mc-mods/deck-the-fir"><b>Deck the Fir</b></a> - a Christmas tree to decorate by hand with any item, lights and garlands (<a href="https://github.com/Pocky-l/deck-the-fir">source</a>)</td>
+  </tr>
+</table>
+
 **🔮 Magic**
 
 <table>
@@ -217,6 +226,10 @@ The jar is written to `build/libs/`. `./gradlew runGameTestServer` runs the game
   <tr>
     <td width="56"><a href="https://www.curseforge.com/minecraft/mc-mods/diegesis"><img src="docs/more-mods/diegesis.png" width="48" alt="Diegesis"></a></td>
     <td><a href="https://www.curseforge.com/minecraft/mc-mods/diegesis"><b>Diegesis</b></a> - a library for interfaces you work with right on the block, with no menu screen (<a href="https://github.com/Pocky-l/diegesis">source</a>)</td>
+  </tr>
+  <tr>
+    <td width="56"><a href="https://www.curseforge.com/minecraft/mc-mods/hands-on-cobblemon"><img src="docs/more-mods/handson_cobblemon.png" width="48" alt="Hands-On Cobblemon"></a></td>
+    <td><a href="https://www.curseforge.com/minecraft/mc-mods/hands-on-cobblemon"><b>Hands-On Cobblemon</b></a> - hold the Pokedex, pet your Pokemon and work Cobblemon's machines with your own hands (<a href="https://github.com/Pocky-l/handson-cobblemon">source</a>)</td>
   </tr>
   <tr>
     <td width="56"><a href="https://www.curseforge.com/minecraft/mc-mods/hands-on-delight"><img src="docs/more-mods/handson_delight.png" width="48" alt="Hands-On Delight"></a></td>
