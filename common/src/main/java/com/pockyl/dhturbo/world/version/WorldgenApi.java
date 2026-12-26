@@ -43,6 +43,8 @@ import net.minecraft.world.level.levelgen.structure.pools.JigsawJunction;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplateManager;
 import net.minecraft.world.ticks.ProtoChunkTicks;
 
+import com.pockyl.dhturbo.compat.StreamsReflowing;
+
 import java.util.List;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
@@ -116,9 +118,22 @@ public final class WorldgenApi {
     public static StructureStart start(Holder<Structure> holder, RegistryAccess registries, ChunkGenerator generator,
                                        BiomeSource biomes, RandomState random, StructureTemplateManager templates, long seed, ChunkPos pos,
                                        LevelHeightAccessor height, Predicate<Holder<Biome>> fitting) {
+        Structure structure = holder.value();
+        if (StreamsReflowing.INSTALLED) {
+            return startWithoutHooks(structure, new Structure.GenerationContext(registries, generator, biomes, random, templates,
+                    seed, pos, height, fitting));
+        }
         // The level key only labels the game's profiler.
-        return holder.value().generate(holder, Level.OVERWORLD, registries, generator, biomes, random, templates, seed, pos, 0,
+        return structure.generate(holder, Level.OVERWORLD, registries, generator, biomes, random, templates, seed, pos, 0,
                 height, fitting);
+    }
+
+    /** {@code Structure.generate} without what other mods do around it. */
+    private static StructureStart startWithoutHooks(Structure structure, Structure.GenerationContext context) {
+        return structure.findValidGenerationPoint(context)
+                .map(stub -> new StructureStart(structure, context.chunkPos(), 0, stub.getPiecesBuilder().build()))
+                .filter(StructureStart::isValid)
+                .orElse(StructureStart.INVALID_START);
     }
 
     /** Vanilla's beardifier answers only inside the box of what it holds, 24 blocks around it. */

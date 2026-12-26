@@ -56,6 +56,7 @@ final class PlacedBlocks {
     private Long2ObjectOpenHashMap<BlockState> outside;
     private BlockState lastState;
     private boolean lastSettled;
+    private int written;
 
     PlacedBlocks(int minY, int height) {
         this.minY = minY;
@@ -122,7 +123,13 @@ final class PlacedBlocks {
         return chunk == null ? Integer.MIN_VALUE : chunk.tops[x & 15 | (z & 15) << 4];
     }
 
+    /** How often {@link #set} was called: whether anything was placed since. */
+    int written() {
+        return written;
+    }
+
     void set(int x, int y, int z, BlockState state) {
+        written++;
         int chunkX = x >> 4;
         int chunkZ = z >> 4;
         Chunk chunk = chunk(chunkX, chunkZ);
