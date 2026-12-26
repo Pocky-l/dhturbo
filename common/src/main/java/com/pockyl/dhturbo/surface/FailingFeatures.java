@@ -25,7 +25,7 @@ public final class FailingFeatures {
     private static final Object LOCK = new Object();
     /**
      * By identity: features are records whose hash walks the whole configuration. Copied on write, so the lookup every
-     * placement makes takes no lock; only features that failed are in it.
+     * placement makes takes no lock; only features that failed or are {@link #hooked} are in it.
      */
     private static volatile Reference2ObjectMap<PlacedFeature, Record> known = Reference2ObjectMaps.emptyMap();
     private static int reports;
@@ -42,6 +42,7 @@ public final class FailingFeatures {
     static final class Record {
         private volatile int failures;
         private volatile boolean worked;
+        private volatile boolean hooked;
 
         boolean leftOut() {
             return !worked && failures >= TRIES;
@@ -60,6 +61,34 @@ public final class FailingFeatures {
         return known.get(feature);
     }
 
+    /**
+     * Whether another mod's hook in front of the feature needs the real level, while the feature itself works without it
+     * ({@code Placements}).
+     */
+    static boolean hooked(PlacedFeature feature) {
+        Record record = known.get(feature);
+        return record != null && record.hooked;
+    }
+
+    static void foundHooked(PlacedFeature feature) {
+        synchronized (LOCK) {
+            Record record = known.get(feature);
+            if (record == null) {
+                record = add(feature);
+            }
+            record.hooked = true;
+        }
+    }
+
+    /** Only under the lock. */
+    private static Record add(PlacedFeature feature) {
+        Reference2ObjectOpenHashMap<PlacedFeature, Record> copy = new Reference2ObjectOpenHashMap<>(known);
+        Record record = new Record();
+        copy.put(feature, record);
+        known = copy;
+        return record;
+    }
+
     static void failed(PlacedFeature feature, RegistryAccess registries, RuntimeException e) {
         Record record = known.get(feature);
         if (record == null) {
@@ -67,10 +96,7 @@ public final class FailingFeatures {
             synchronized (LOCK) {
                 record = known.get(feature);
                 if (record == null) {
-                    Reference2ObjectOpenHashMap<PlacedFeature, Record> copy = new Reference2ObjectOpenHashMap<>(known);
-                    record = new Record();
-                    copy.put(feature, record);
-                    known = copy;
+                    record = add(feature);
                     report = reports++ < MAX_REPORTS;
                 }
             }
