@@ -690,7 +690,25 @@ final class VirtualLevel {
                 return false;
             }
             try {
-                boolean placed = placements.place(feature, context, random, pos);
+                return placements.place(feature, context, random, pos, each -> tryFeature(feature, context, random, each));
+            } catch (NoEntities e) {
+                return true;
+            } catch (RuntimeException e) {
+                // A placement rule of a mod: without it there is no telling where the feature goes.
+                failures++;
+                FailingFeatures.failed(feature, registries, e);
+                return false;
+            }
+        }
+
+        /** One of the tries of a feature: what it throws must not cost the feature the tries after it (a patch its other flowers). */
+        private boolean tryFeature(PlacedFeature feature, PlacementContext context, RandomSource random, BlockPos pos) {
+            FailingFeatures.Record record = FailingFeatures.get(feature);
+            if (record != null && record.leftOut()) {
+                return false;
+            }
+            try {
+                boolean placed = placements.placeAt(feature, context, random, pos);
                 if (placed && record != null) {
                     // Only a placement counts: a try its filters turned away proves nothing.
                     record.worked();
