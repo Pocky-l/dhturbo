@@ -618,8 +618,8 @@ public final class ModGameTests {
     /**
      * Features that throw on the virtual level are caught inside their own placement (other mods wrapping placement,
      * like Structure Essentials, log every failure they see): a patch whose flower always fails gives it up after a
-     * few patches, one whose flower fails now and then keeps placing it. On 26.x a patch is one placed feature with a
-     * count, so a failing try ends that patch, and one failing in every patch is left out too.
+     * few tries, one whose flower fails now and then keeps placing it (each try of a placed feature with a
+     * count is caught on its own).
      */
     @GameTest(template = "empty")
     public static void failingFeaturesAreCaughtWhereTheyArePlaced(GameTestHelper helper) {
@@ -659,15 +659,15 @@ public final class ModGameTests {
                 alwaysAfterFirst = alwaysCalls.get();
             }
         }
-        if (alwaysAfterFirst != 1 || alwaysCalls.get() >= 10) {
-            helper.fail("A feature that always fails was tried " + alwaysCalls.get() + " times in 10 patches ("
-                    + alwaysAfterFirst + " in the first)");
+        if (alwaysAfterFirst >= PATCH_TRIES || alwaysCalls.get() != alwaysAfterFirst) {
+            helper.fail("A feature that always fails was tried " + alwaysCalls.get() + " times (" + alwaysAfterFirst
+                    + " in the first patch of " + PATCH_TRIES + ")");
             return;
         }
-        if (sometimesCalls.get() < 10 || lastPlaced[0] == null
+        if (sometimesCalls.get() != 10 * PATCH_TRIES || lastPlaced[0] == null
                 || !level.getBlockState(lastPlaced[0]).is(Blocks.DANDELION)) {
-            helper.fail("A feature that works now and then was tried " + sometimesCalls.get()
-                    + " times in 10 patches or placed nothing");
+            helper.fail("A feature that works now and then was tried " + sometimesCalls.get() + " of " + 10 * PATCH_TRIES
+                    + " times or placed nothing");
             return;
         }
         if (VirtualLevels.failures(level) != alwaysCalls.get() + sometimesCalls.get() / 2 || !level.hasChunkAt(BlockPos.ZERO)) {
