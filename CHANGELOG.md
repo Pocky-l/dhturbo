@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - With [Streams Reflowing](https://www.curseforge.com/minecraft/mc-mods/streams-reflowing), distant terrain has its trees and plants ([#20](https://github.com/Pocky-l/dhturbo/issues/20)).
 - With [Streams Reflowing](https://www.curseforge.com/minecraft/mc-mods/streams-reflowing), distant terrain no longer waits for the streams around every far structure to be planned ([#20](https://github.com/Pocky-l/dhturbo/issues/20)).
+- Distant patches of plants keep the rest of their plants when one of them, such as one of another mod, cannot be placed.
 
 ## [1.7.1] - 2026-12-25
 ### Changed

@@ -55,9 +55,9 @@ final class Placements {
         boolean at(BlockPos pos);
     }
 
-    boolean place(PlacedFeature feature, PlacementContext context, RandomSource random, BlockPos pos) {
-        ConfiguredFeature<?, ?> configured = feature.feature().value();
-        return place(feature, context, random, pos, each -> placeConfigured(feature, configured, context, random, each));
+    /** Places the feature itself at a position that passed all modifiers. */
+    boolean placeAt(PlacedFeature feature, PlacementContext context, RandomSource random, BlockPos pos) {
+        return placeConfigured(feature, feature.feature().value(), context, random, pos);
     }
 
     /**
