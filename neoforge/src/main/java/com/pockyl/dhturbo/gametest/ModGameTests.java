@@ -678,6 +678,52 @@ public final class ModGameTests {
         helper.succeed();
     }
 
+    /**
+     * Another mod's hook in front of every feature may ask for the real level (Streams Reflowing's does, GH #20): the
+     * feature is then placed without the hook. One that asks for it itself, to spawn an entity, is not placed twice.
+     */
+    @GameTest(template = "empty")
+    public static void featuresBehindHooksArePlaced(GameTestHelper helper) {
+        ServerLevel server = helper.getLevel();
+        Holder<Biome> plains = server.registryAccess().lookupOrThrow(Registries.BIOME).getOrThrow(Biomes.PLAINS);
+        WorldGenLevel level = VirtualLevels.flat(70, plains, SEED, server.getMinY(), server.getHeight(),
+                server.registryAccess(), server.dimensionType());
+        ChunkGenerator generator = server.getChunkSource().getGenerator();
+        AtomicInteger hookedCalls = new AtomicInteger();
+        PlacedFeature hooked = patch(new Feature<>(NoneFeatureConfiguration.CODEC) {
+            @Override
+            public boolean place(FeaturePlaceContext<NoneFeatureConfiguration> context) {
+                if (hookedCalls.incrementAndGet() == 1) {
+                    // Stands for the hook, which sits outside the feature.
+                    context.level().getLevel();
+                }
+                context.level().setBlock(context.origin(), Blocks.DANDELION.defaultBlockState(), 2);
+                return true;
+            }
+        });
+        AtomicInteger spawningCalls = new AtomicInteger();
+        Feature<NoneFeatureConfiguration> spawns = new Feature<>(NoneFeatureConfiguration.CODEC) {
+            @Override
+            public boolean place(FeaturePlaceContext<NoneFeatureConfiguration> context) {
+                spawningCalls.incrementAndGet();
+                context.level().setBlock(context.origin(), Blocks.POPPY.defaultBlockState(), 2);
+                context.level().getLevel();
+                return true;
+            }
+        };
+        PlacedFeature spawning = new PlacedFeature(Holder.direct(new ConfiguredFeature<>(spawns, NoneFeatureConfiguration.INSTANCE)),
+                List.of());
+        RandomSource random = RandomSource.create(SEED);
+        hooked.place(level, generator, random, new BlockPos(0, 70, 0));
+        spawning.place(level, generator, random, new BlockPos(64, 70, 0));
+        if (hookedCalls.get() != PATCH_TRIES + 1 || spawningCalls.get() != 1 || VirtualLevels.failures(level) != 0) {
+            helper.fail("Of " + PATCH_TRIES + " tries the hooked feature ran " + hookedCalls.get() + " times, the spawning one "
+                    + spawningCalls.get() + ", failures " + VirtualLevels.failures(level));
+            return;
+        }
+        helper.succeed();
+    }
+
     /** A patch like vanilla's flower patches on 26.x: a feature placed a number of times at the origin. */
     private static PlacedFeature patch(Feature<NoneFeatureConfiguration> plant) {
         Holder<ConfiguredFeature<?, ?>> inline = Holder.direct(new ConfiguredFeature<>(plant, NoneFeatureConfiguration.INSTANCE));
