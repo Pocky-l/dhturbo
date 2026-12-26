@@ -19,6 +19,7 @@ import net.minecraft.world.level.levelgen.WorldgenRandom;
 import net.minecraft.world.level.levelgen.carver.CarvingContext;
 import net.minecraft.world.level.levelgen.carver.ConfiguredWorldCarver;
 
+import com.pockyl.dhturbo.compat.StreamsReflowing;
 import com.pockyl.dhturbo.world.version.WorldgenApi;
 
 import java.util.ArrayList;
@@ -92,6 +93,9 @@ final class LakeCaves {
      * @param shell  shell blocks below the lake's surface, as offsets {x, y, z} from {@code base}
      */
     boolean opens(BlockPos base, List<int[]> shell) {
+        if (StreamsReflowing.INSTALLED) {
+            return false;
+        }
         long key = base.asLong();
         Boolean known = opened.get(key);
         if (known != null) {

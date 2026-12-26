@@ -7,6 +7,9 @@ import net.minecraft.util.RandomSource;
 import net.minecraft.util.valueproviders.IntProvider;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.level.levelgen.feature.ConfiguredFeature;
+import net.minecraft.world.level.levelgen.feature.Feature;
+import net.minecraft.world.level.levelgen.feature.configurations.FeatureConfiguration;
 import net.minecraft.world.level.levelgen.placement.BiomeFilter;
 import net.minecraft.world.level.levelgen.placement.CountOnEveryLayerPlacement;
 import net.minecraft.world.level.levelgen.placement.CountPlacement;
@@ -18,6 +21,7 @@ import net.minecraft.world.level.levelgen.placement.PlacedFeature;
 import net.minecraft.world.level.levelgen.placement.PlacementContext;
 import net.minecraft.world.level.levelgen.placement.PlacementModifier;
 
+import com.pockyl.dhturbo.compat.StreamsReflowing;
 import com.pockyl.dhturbo.mixin.CountOnEveryLayerPlacementAccessor;
 import com.pockyl.dhturbo.mixin.HeightmapPlacementAccessor;
 import com.pockyl.dhturbo.mixin.PlacementFilterInvoker;
@@ -52,8 +56,36 @@ final class Placements {
     }
 
     boolean place(PlacedFeature feature, PlacementContext context, RandomSource random, BlockPos pos) {
-        return place(feature, context, random, pos,
-                each -> feature.feature().value().place(context.getLevel(), context.generator(), random, each));
+        ConfiguredFeature<?, ?> configured = feature.feature().value();
+        return place(feature, context, random, pos, each -> placeConfigured(feature, configured, context, random, each));
+    }
+
+    /**
+     * {@code ConfiguredFeature.place}, also when another mod hooks into it and asks for the real level before the feature
+     * runs: then the feature is placed without that hook. A feature that spawns an entity asks for the level too, but after
+     * its blocks, or again without the hook. {@link StreamsReflowing} is known to do more than ask.
+     */
+    private boolean placeConfigured(PlacedFeature feature, ConfiguredFeature<?, ?> configured, PlacementContext context,
+                                    RandomSource random, BlockPos pos) {
+        if (StreamsReflowing.INSTALLED || FailingFeatures.hooked(feature)) {
+            return placeWithoutHooks(configured, context, random, pos);
+        }
+        int written = level.placed().written();
+        try {
+            return configured.place(context.getLevel(), context.generator(), random, pos);
+        } catch (VirtualLevel.NoEntities e) {
+            if (level.placed().written() != written) {
+                throw e;
+            }
+        }
+        boolean placed = placeWithoutHooks(configured, context, random, pos);
+        FailingFeatures.foundHooked(feature);
+        return placed;
+    }
+
+    private static <C extends FeatureConfiguration, F extends Feature<C>> boolean placeWithoutHooks(
+            ConfiguredFeature<C, F> configured, PlacementContext context, RandomSource random, BlockPos pos) {
+        return configured.feature().place(configured.config(), context.getLevel(), context.generator(), random, pos);
     }
 
     boolean place(PlacedFeature feature, PlacementContext context, RandomSource random, BlockPos pos, Placer placer) {
