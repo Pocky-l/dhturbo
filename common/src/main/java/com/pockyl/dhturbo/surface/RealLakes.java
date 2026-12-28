@@ -20,6 +20,7 @@ import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
 import net.minecraft.world.level.levelgen.WorldgenRandom;
 import net.minecraft.world.level.levelgen.XoroshiroRandomSource;
 import net.minecraft.world.level.levelgen.feature.LakeFeature;
+import net.minecraft.world.level.levelgen.placement.BiomeFilter;
 import net.minecraft.world.level.levelgen.placement.HeightmapPlacement;
 import net.minecraft.world.level.levelgen.placement.PlacedFeature;
 import net.minecraft.world.level.levelgen.placement.PlacementContext;
@@ -29,6 +30,8 @@ import org.jetbrains.annotations.Nullable;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * Surface lakes (vanilla: lava lakes, one in ~200 chunks) exactly where the game puts them, without generating chunks.
@@ -49,7 +52,11 @@ public final class RealLakes {
     public record Lake(BlockState fluid, int bottom, int top) {
     }
 
-    private record SurfaceLake(PlacedFeature placed, LakeFeature config, int index) {
+    /**
+     * @param biomes the biomes that have the feature when it has no biome filter of its own, else null: vanilla only tries
+     *               a feature where one of its biomes is within a chunk
+     */
+    private record SurfaceLake(PlacedFeature placed, LakeFeature config, int index, @Nullable Set<Holder<Biome>> biomes) {
     }
 
     private final ChunkGenerator generator;
@@ -60,8 +67,8 @@ public final class RealLakes {
     private final List<SurfaceLake> lakes = new ArrayList<>();
     @Nullable
     private final LakeCaves caves;
-    /** A lake this class draws: its lowest corner and vanilla's shape bits (for comparisons). */
-    public record Placed(BlockPos base, boolean[] shape) {
+    /** A lake this class draws: its lowest corner, vanilla's shape bits and the feature (for comparisons). */
+    public record Placed(BlockPos base, boolean[] shape, PlacedFeature feature) {
     }
 
     /** Comparisons only: told about every lake drawn. */
@@ -89,7 +96,9 @@ public final class RealLakes {
             // blocks below it).
             boolean surface = placed.placement().stream().anyMatch(HeightmapPlacement.class::isInstance);
             if (surface && placed.feature().value() instanceof LakeFeature config) {
-                lakes.add(new SurfaceLake(placed, config, i));
+                boolean filtered = placed.placement().stream().anyMatch(BiomeFilter.class::isInstance);
+                lakes.add(new SurfaceLake(placed, config, i, filtered ? null : generator.getBiomeSource().possibleBiomes().stream()
+                        .filter(biome -> generator.getBiomeGenerationSettings(biome).hasFeature(placed)).collect(Collectors.toSet())));
             }
         }
     }
@@ -97,6 +106,11 @@ public final class RealLakes {
     /** Carver runs that threw on the stand-in chunk (comparisons). */
     public int carverFailures() {
         return caves == null ? -1 : caves.failed.get();
+    }
+
+    /** The surface lake features of this world (comparisons). */
+    public List<PlacedFeature> features() {
+        return lakes.stream().map(SurfaceLake::placed).toList();
     }
 
     public boolean isEmpty() {
@@ -139,18 +153,33 @@ public final class RealLakes {
         long decorationSeed = random.setDecorationSeed(seed, blockX, blockZ);
         BlockPos origin = new BlockPos(blockX, sampler.minY(), blockZ);
         for (SurfaceLake lake : lakes) {
+            if (lake.biomes != null && !near(heights, lake.biomes, blockX, blockZ)) {
+                continue;
+            }
             random.setFeatureSeed(decorationSeed, lake.index, STEP);
             PlacementContext context = new PlacementContext(level.view, generator, Optional.of(lake.placed));
             // Depth first, like vanilla: modifiers and the feature draw from the random in turn.
             level.placements().place(lake.placed, context, random, origin, pos -> {
-                place(level, random, pos, lake.config, minX, minZ, spacing, width, columns, any);
+                place(level, random, pos, lake.placed, lake.config, minX, minZ, spacing, width, columns, any);
                 return true;
             });
         }
     }
 
+    /** Whether one of the biomes is on the surface of the 3x3 chunks around, sampled every half chunk. */
+    private static boolean near(Heights heights, Set<Holder<Biome>> biomes, int blockX, int blockZ) {
+        for (int x = blockX - 12; x < blockX + 32; x += 8) {
+            for (int z = blockZ - 12; z < blockZ + 32; z += 8) {
+                if (biomes.contains(heights.biome(x, heights.ground(x, z), z))) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     /** {@link LakeFeature#place} on the approximate terrain, recording the fluid per tile column. */
-    private void place(VirtualLevel level, WorldgenRandom random, BlockPos origin, LakeFeature config,
+    private void place(VirtualLevel level, WorldgenRandom random, BlockPos origin, PlacedFeature feature, LakeFeature config,
                        int minX, int minZ, int spacing, int width, Lake[] columns, boolean[] any) {
         if (origin.getY() <= sampler.minY() + 4) {
             return;
@@ -213,7 +242,7 @@ public final class RealLakes {
             return;
         }
         if (listener != null) {
-            listener.accept(new Placed(base, shape));
+            listener.accept(new Placed(base, shape, feature));
         }
         int size = width * spacing;
         for (int x = 0; x < 16; x++) {
