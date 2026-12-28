@@ -4,6 +4,10 @@ All notable changes to this mod are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.7.3] - Unreleased
+### Fixed
+- Floating structures, such as the balloons of [Cloud Storage](https://www.curseforge.com/minecraft/mc-mods/cloud-storage-reborn), no longer have thin columns hanging down to the ground in distant terrain ([#21](https://github.com/Pocky-l/dhturbo/issues/21)).
+
 ## [1.7.2] - Unreleased
 ### Fixed
 - With [Streams Reflowing](https://www.curseforge.com/minecraft/mc-mods/streams-reflowing), distant terrain no longer waits for the streams around every far structure to be planned ([#20](https://github.com/Pocky-l/dhturbo/issues/20)).

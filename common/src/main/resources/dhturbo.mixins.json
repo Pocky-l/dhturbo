@@ -15,6 +15,7 @@
     "JigsawPlacementMixin",
     "OceanMonumentPieceMixin",
     "PlacedFeatureMixin",
+    "RenderDataPointReducingListMixin",
     "ServerLodRequestStateMixin",
     "StateTestingPredicateMixin",
     "StructurePieceMixin",
