@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.7.3] - Unreleased
 ### Fixed
 - Floating structures, such as the balloons of [Cloud Storage](https://www.curseforge.com/minecraft/mc-mods/cloud-storage-reborn), no longer have thin columns hanging down to the ground in distant terrain ([#21](https://github.com/Pocky-l/dhturbo/issues/21)).
+- Lava lakes and ponds that a mod adds to some biomes only no longer appear all over the rest of the distant terrain.
 
 ## [1.7.2] - 2026-12-27
 ### Fixed

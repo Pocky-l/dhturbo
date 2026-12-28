@@ -2,20 +2,24 @@ package com.pockyl.dhturbo.compare;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
+import net.minecraft.world.level.levelgen.placement.PlacedFeature;
 
 import com.pockyl.dhturbo.surface.ColumnBuilder;
 import com.pockyl.dhturbo.surface.RealLakes;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Random;
 
 /**
@@ -50,6 +54,7 @@ final class LakeCheck {
         long[] nanos = new long[2];
         List<String> reasons = new ArrayList<>();
         List<String> examples = new ArrayList<>();
+        Map<PlacedFeature, Integer> byFeature = new HashMap<>();
         while (found < wanted && tiles < MAX_TILES) {
             tiles++;
             int minX = Math.floorDiv(random.nextInt(2 * RANGE) - RANGE, TILE) * TILE;
@@ -64,6 +69,7 @@ final class LakeCheck {
                 nanos[mode] += System.nanoTime() - begin;
             }
             RealLakes.onPlaced = null;
+            placed.forEach(lake -> byFeature.merge(lake.feature(), 1, Integer::sum));
             RealLakes.checkCarvers = true;
             if (plans[0] == null && plans[1] == null) {
                 continue;
@@ -128,6 +134,11 @@ final class LakeCheck {
         }
         report.add(String.format(Locale.ROOT, "%d tiles of %dx%d searched, %d lakes drawn either way, %d of them built for real",
                 tiles, TILE, TILE, found, real));
+        var registry = level.registryAccess().registryOrThrow(Registries.PLACED_FEATURE);
+        for (PlacedFeature feature : lakes.features()) {
+            report.add("  " + registry.getKey(feature) + ": " + byFeature.getOrDefault(feature, 0) + " lakes in " + tiles * 16
+                    + " chunks; " + feature.placement().stream().map(modifier -> modifier.getClass().getSimpleName()).toList());
+        }
         String[] names = {"without the carver check", "with it"};
         for (int mode = 0; mode < 2; mode++) {
             report.add(String.format(Locale.ROOT, "  %s: %d drawn, %d real (%.0f%% of drawn), %d of %d real lakes drawn; %.2f ms per tile",
