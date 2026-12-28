@@ -93,6 +93,10 @@ public final class PregenBenchmark {
             if (Boolean.getBoolean(DhTurbo.MOD_ID + ".pregen.exact")) {
                 result += System.lineSeparator() + exactCheck(server);
             }
+            String structure = System.getProperty(DhTurbo.MOD_ID + ".pregen.structure", "");
+            if (!structure.isEmpty()) {
+                result += System.lineSeparator() + FloatingCheck.run(server, structure);
+            }
         } catch (InterruptedException e) {
             return;
         } catch (Exception e) {
