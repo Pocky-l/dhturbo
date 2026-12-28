@@ -21,6 +21,7 @@
     "PlacedFeatureMixin",
     "PlacementFilterInvoker",
     "RepeatingPlacementInvoker",
+    "RenderDataPointReducingListMixin",
     "ServerLodRequestStateMixin",
     "StateTestingPredicateMixin",
     "StructurePieceMixin",
