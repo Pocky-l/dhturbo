@@ -1,5 +1,6 @@
 package com.pockyl.dhturbo.surface;
 
+import com.pockyl.dhturbo.terrain.AdaptiveTerrainSampler;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.Registry;
@@ -473,7 +474,8 @@ public final class VanillaSurface {
             columnX = x;
             columnZ = z;
             singleBlocks = false;
-            columnBiome = biome(x, Math.max(seaLevel, minY), z);
+            columnBiome = biome(x, AdaptiveTerrainSampler.profileY(solid, minY, seaLevel), z);
+            column.biome = columnBiome;
             column.bottom = minY;
             column.top = minY;
             reserve(minY + solid.length);

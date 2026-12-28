@@ -152,7 +152,7 @@ public final class RealStructures implements GameLoad.Keeper {
     public RealStructures(NoiseBasedChunkGenerator generator, SurfaceSampler sampler, StructureTemplateManager templates,
                           long seed, RegistryAccess registries, DimensionType dimensionType) {
         // Structure placement asks for terrain heights all the time: answer from the sampler, not the full column.
-        this.profile = ColumnBuilder.profiled(dimensionType) ? new ProfileTerrain(sampler) : null;
+        this.profile = ColumnBuilder.profiled(dimensionType, generator) ? new ProfileTerrain(sampler) : null;
         this.generator = new SampledHeightGenerator(generator, sampler, profile);
         this.sampler = sampler;
         this.templates = templates;

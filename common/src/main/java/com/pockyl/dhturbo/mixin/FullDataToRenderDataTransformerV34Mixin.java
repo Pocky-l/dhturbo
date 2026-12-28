@@ -15,6 +15,11 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 import com.pockyl.dhturbo.client.PlantTint;
+import com.pockyl.dhturbo.client.IslandGap;
+import com.seibel.distanthorizons.core.dataObjects.render.columnViews.ColumnRenderView;
+import com.seibel.distanthorizons.core.pos.blockPos.DhBlockPosMutable;
+import com.seibel.distanthorizons.core.util.RenderDataPointUtil;
+import it.unimi.dsi.fastutil.longs.LongArrayList;
 
 /**
  * Soft plant colours in LOD columns ({@link PlantTint}) for DH 3.4; {@code FullDataToRenderDataTransformerMixin} is the
@@ -31,6 +36,20 @@ abstract class FullDataToRenderDataTransformerV34Mixin {
             + "Lcom/seibel/distanthorizons/core/wrapperInterfaces/world/IBiomeWrapper;"
             + "Lcom/seibel/distanthorizons/core/dataObjects/fullData/sources/FullDataSourceV2;"
             + "Lcom/seibel/distanthorizons/core/wrapperInterfaces/block/IBlockStateWrapper;)I";
+
+    // DH 3.4 extends the previous opaque run down to a dark underground sample. In a
+    // Skylands column that run can be the underside of an island, far above the sea.
+    @WrapOperation(method = "setRenderColumnView", require = 0, at = @At(value = "INVOKE",
+            target = "Lcom/seibel/distanthorizons/core/util/RenderDataPointUtil;setYMin(JI)J"))
+    private static long dhturbo$keepSkyGap(long point, int bottom, Operation<Long> original,
+            IClientLevelWrapper level, boolean models, FullDataSourceV2 source, int x, int z,
+            ColumnRenderView output, LongArrayList input, DhBlockPosMutable cursor) {
+        // DH sets cursor.y to the last block of the current run. Compare its exclusive
+        // top, not its bottom: a thick contiguous layer is not an air gap.
+        int previous = RenderDataPointUtil.getYMin(point);
+        return IslandGap.preserve(previous, cursor.getY() + 1 - level.getMinHeight())
+                ? point : original.call(point, bottom);
+    }
 
     @Inject(method = "setRenderColumnView", at = @At("HEAD"))
     private static void dhturbo$startColumn(CallbackInfo callback) {

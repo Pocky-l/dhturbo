@@ -1,5 +1,7 @@
 package com.pockyl.dhturbo.surface;
 
+import com.pockyl.dhturbo.features.DeterministicFeatureReplay;
+import com.pockyl.dhturbo.features.FeatureGraphScanner;
 import it.unimi.dsi.fastutil.ints.Int2ObjectSortedMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
@@ -76,6 +78,7 @@ public final class RealTrees {
      * and with {@code plants} every other vegetation feature too.
      */
     private final Map<Holder<Biome>, int[]> biomeTrees = new HashMap<>();
+    private final Set<PlacedFeature> canopyCandidates = new HashSet<>();
     private final Set<Holder<Biome>> replayedTrees = new HashSet<>();
     private final boolean plants;
     private final LongAdder failures = new LongAdder();
@@ -103,6 +106,10 @@ public final class RealTrees {
         this.stepFeatures = STEP < perStep.size() ? perStep.get(STEP).features() : List.of();
         for (int i = 0; i < stepFeatures.size(); i++) {
             indices.put(stepFeatures.get(i), i);
+            PlacedFeature placed = stepFeatures.get(i);
+            if (growsTrees(placed) || FeatureGraphScanner.canopyCandidate(placed)) {
+                canopyCandidates.add(placed);
+            }
         }
         for (Holder<Biome> biome : generator.getBiomeSource().possibleBiomes()) {
             biomeTrees.put(biome, treeIndices(biome));
@@ -412,7 +419,7 @@ public final class RealTrees {
         long decorationSeed = random.setDecorationSeed(seed, blockX, blockZ);
         BlockPos origin = new BlockPos(blockX, minY, blockZ);
         for (int index = features.nextSetBit(0); index >= 0; index = features.nextSetBit(index + 1)) {
-            random.setFeatureSeed(decorationSeed, index, STEP);
+            DeterministicFeatureReplay.seedFeature(random, decorationSeed, index, STEP);
             try {
                 stepFeatures.get(index).placeWithBiomeCheck(level.view, generator, random, origin);
             } catch (VirtualLevel.NoEntities e) {
@@ -435,7 +442,7 @@ public final class RealTrees {
         Set<Integer> result = new HashSet<>();
         steps.get(STEP).forEach(holder -> {
             PlacedFeature feature = holder.value();
-            if (indices.containsKey(feature) && (growsTrees(feature) || plants && onSurface(feature))) {
+            if (indices.containsKey(feature) && (canopyCandidates.contains(feature) || plants && onSurface(feature))) {
                 result.add(indices.getInt(feature));
             }
         });
