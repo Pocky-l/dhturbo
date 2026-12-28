@@ -7,6 +7,8 @@ import net.minecraft.core.Holder;
 import net.minecraft.core.Registry;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.data.worldgen.features.MiscOverworldFeatures;
+import net.minecraft.data.worldgen.placement.PlacementUtils;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
@@ -14,9 +16,12 @@ import net.minecraft.tags.BiomeTags;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.biome.BiomeGenerationSettings;
 import net.minecraft.world.level.biome.BiomeManager;
 import net.minecraft.world.level.biome.Climate;
 import net.minecraft.world.level.biome.MultiNoiseBiomeSourceParameterList;
+import net.minecraft.world.level.levelgen.GenerationStep;
+import net.minecraft.world.level.levelgen.placement.InSquarePlacement;
 import net.minecraft.world.level.levelgen.structure.structures.JigsawStructure;
 import net.minecraft.world.level.levelgen.structure.Structure;
 import net.minecraft.world.level.levelgen.structure.StructureStart;
@@ -866,6 +871,63 @@ public final class ModGameTests {
         if (checked == 0) {
             helper.fail("No surface lake found in 6 coarse tiles");
         }
+        helper.succeed();
+    }
+
+    /**
+     * A lake feature without a biome filter, in every chunk of one biome: the game only tries it in chunks near that
+     * biome, so the lakes must not cover the rest of the world.
+     */
+    @GameTest(template = "empty", timeoutTicks = 2400)
+    public static void lakesWithoutBiomeFilterStayNearTheirBiome(GameTestHelper helper) {
+        RegistryAccess registries = helper.getLevel().registryAccess();
+        ConfiguredFeature<?, ?> lava = registries.lookupOrThrow(Registries.CONFIGURED_FEATURE).getOrThrow(MiscOverworldFeatures.LAKE_LAVA).value();
+        PlacedFeature everywhere = new PlacedFeature(Holder.direct(lava),
+                List.of(InSquarePlacement.spread(), PlacementUtils.HEIGHTMAP_WORLD_SURFACE));
+        BiomeGenerationSettings with = new BiomeGenerationSettings.PlainBuilder()
+                .addFeature(GenerationStep.Decoration.LAKES, Holder.direct(everywhere)).build();
+        var settings = registries.lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(NoiseGeneratorSettings.OVERWORLD);
+        var source = MultiNoiseBiomeSource.createFromPreset(registries.lookupOrThrow(Registries.MULTI_NOISE_BIOME_SOURCE_PARAMETER_LIST)
+                .getOrThrow(MultiNoiseBiomeSourceParameterLists.OVERWORLD));
+        ChunkGenerator generator = new NoiseBasedChunkGenerator(source, settings) {
+            @Override
+            public BiomeGenerationSettings getBiomeGenerationSettings(Holder<Biome> biome) {
+                return biome.is(Biomes.PLAINS) ? with : BiomeGenerationSettings.EMPTY;
+            }
+        };
+        SurfaceSampler sampler = new SurfaceSampler(registries, settings.value(), source, SEED);
+        RealLakes lakes = new RealLakes(generator, sampler, SEED, registries,
+                registries.lookupOrThrow(Registries.DIMENSION_TYPE).getOrThrow(BuiltinDimensionTypes.OVERWORLD).value());
+        int width = SurfaceBenchmark.TILE_WIDTH;
+        int near = 0;
+        int far = 0;
+        for (int tile = 0; tile < 150; tile++) {
+            int minX = (tile % 15 - 7) * 600;
+            int minZ = (tile / 15 - 5) * 600;
+            RealLakes.Lake[] plan = lakes.plan(minX, minZ, 1, width);
+            for (int index = 0; plan != null && index < plan.length; index++) {
+                if (plan[index] == null) {
+                    continue;
+                }
+                // A lake reaches 16 blocks past its chunk, which is within a chunk of its biome.
+                boolean plains = false;
+                for (int dx = -48; dx <= 48 && !plains; dx += 4) {
+                    for (int dz = -48; dz <= 48 && !plains; dz += 4) {
+                        int x = minX + index % width + dx;
+                        int z = minZ + index / width + dz;
+                        plains = sampler.noiseBiome(x >> 2, plan[index].top() >> 2, z >> 2).is(Biomes.PLAINS);
+                    }
+                }
+                if (plains) {
+                    near++;
+                } else {
+                    far++;
+                }
+            }
+        }
+        DhTurbo.LOGGER.info("Lakes without a biome filter: {} columns near their biome, {} elsewhere", near, far);
+        helper.assertTrue(near > 0, "No lake near its biome");
+        helper.assertTrue(far == 0, far + " lake columns far from the only biome with the lake, " + near + " near it");
         helper.succeed();
     }
 
