@@ -76,6 +76,9 @@ neoForge {
             systemProperty 'dhturbo.pregen.dimension', providers.gradleProperty('pregenDimension').getOrElse('minecraft:overworld')
             // -PpregenExact=true: afterwards checks the exact pass through Distant Horizons' own chunk path.
             systemProperty 'dhturbo.pregen.exact', providers.gradleProperty('pregenExact').getOrElse('false')
+            // -PpregenStructure=<id>: afterwards reads the stored columns of the nearest one and reduces them like the
+            // renderer does (compare/FloatingCheck): layers that fill the open air under a floating structure.
+            systemProperty 'dhturbo.pregen.structure', providers.gradleProperty('pregenStructure').getOrElse('')
             // -PpregenJvmArgs="...": extra JVM arguments, e.g. a flight recording for profiling.
             providers.gradleProperty('pregenJvmArgs').getOrElse('').split(' ').findAll { it }.each { jvmArgument it }
         }
