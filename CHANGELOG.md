@@ -4,6 +4,10 @@ All notable changes to this mod are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.8.0] - 2026-12-30
+### Added
+- [FreeTerraForged](https://modrinth.com/mod/freeterraforged) support: its terrain presets are drawn in the distance (idea: Nostalgion, [#23](https://github.com/Pocky-l/dhturbo/issues/23)).
+
 ## [1.7.3] - 2026-12-28
 ### Fixed
 - Floating structures, such as the balloons of [Cloud Storage](https://www.curseforge.com/minecraft/mc-mods/cloud-storage-reborn), no longer have thin columns hanging down to the ground in distant terrain ([#21](https://github.com/Pocky-l/dhturbo/issues/21)).

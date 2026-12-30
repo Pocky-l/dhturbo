@@ -188,6 +188,9 @@ With [ReTerraForged: From the Ashes](https://www.curseforge.com/minecraft/mc-mod
 its own heightmap, which the generator reads; the erosion it adds while chunks generate is not drawn, so land comes out
 1-4 blocks higher and eroded slopes keep their grass.
 
+[FreeTerraForged](https://modrinth.com/mod/freeterraforged) 1.0.0 (its default preset) works the same way: top block kind
+79.6%, heights exact 50.7% and within 4 blocks 98%; more of its slopes are eroded down to dirt.
+
 Before drawing a world the generator compares 32 of its columns with the world's own generator (heights within 6
 blocks; the Nether and the End block by block) and needs 75% to agree. Vanilla and ReTerraForged worlds agree on 32 of
 32; the ReTerraForged world read without its heightmap (what 1.4.0 drew) on 0, amplified terrain checked against the

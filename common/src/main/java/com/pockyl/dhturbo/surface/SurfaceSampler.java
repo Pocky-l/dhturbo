@@ -77,7 +77,7 @@ public final class SurfaceSampler {
         this(registries, settings, biomeSource, seed, NoiseBinder.NONE);
     }
 
-    /** @param binder prepares the random states built here like the level's own one (terrain mods that need it) */
+    /** @param binder builds the random states here like the level's own one (terrain mods that need it) */
     public SurfaceSampler(RegistryAccess registries, NoiseGeneratorSettings settings, BiomeSource biomeSource, long seed,
                           NoiseBinder binder) {
         this.binder = binder;
@@ -86,8 +86,8 @@ public final class SurfaceSampler {
         DensityFunction surfaceDensity = CaveStripper.strip(functions, router.finalDensity());
         // Same seed and settings apart from the final density: noises are wired identically to the real world.
         NoiseGeneratorSettings surfaceSettings = withFinalDensity(settings, surfaceDensity);
-        this.randomState = RandomState.create(surfaceSettings, registries.lookupOrThrow(Registries.NOISE), seed);
-        binder.bind(randomState);
+        this.randomState = binder.create(() ->
+                RandomState.create(surfaceSettings, registries.lookupOrThrow(Registries.NOISE), seed));
         this.biomeSource = biomeSource;
         // Wired as vanilla does it: C2ME's compiled router cannot be rewritten with our column caches.
         NoiseRouter wiredRouter = C2me.router(randomState, surfaceSettings, seed);
@@ -106,8 +106,8 @@ public final class SurfaceSampler {
             }
         }
         NoiseGeneratorSettings realSettings = withFinalDensity(settings, realInner != null ? realInner : router.finalDensity());
-        RandomState realState = RandomState.create(realSettings, registries.lookupOrThrow(Registries.NOISE), seed);
-        binder.bind(realState);
+        RandomState realState = binder.create(() ->
+                RandomState.create(realSettings, registries.lookupOrThrow(Registries.NOISE), seed));
         DensityFunction realWired = C2me.router(realState, realSettings, seed).finalDensity();
         Functions densities = new Functions(wired, realWired,
                 wired != strippedFinal && realInner != null ? strippedFinal : null, wiredRouter);

@@ -93,6 +93,8 @@ generation:
 
 [![ReTerraForged](https://raw.githubusercontent.com/Pocky-l/dhturbo/main/docs/compat/reterraforged.png)](https://www.curseforge.com/minecraft/mc-mods/reterraforged-from-the-ashes) ✅ **[ReTerraForged: From the Ashes](https://www.curseforge.com/minecraft/mc-mods/reterraforged-from-the-ashes)** - its continents, mountains and rivers in the distance (heights within 4 blocks on 99% of columns: its erosion is not drawn). In multiplayer the server draws them, players do not generate them themselves
 
+[![FreeTerraForged](https://raw.githubusercontent.com/Pocky-l/dhturbo/main/docs/compat/freeterraforged.png)](https://modrinth.com/mod/freeterraforged) ✅ **[FreeTerraForged](https://modrinth.com/mod/freeterraforged)** - its terrain presets in the distance (Minecraft 1.21.1; heights within 4 blocks on 98% of columns: its erosion is not drawn). In multiplayer the server draws them, players do not generate them themselves
+
 A world whose terrain the mod cannot read (a mod with its own chunk generator) is left to Distant Horizons, which draws its rough surface there: the mod checks every world against the game's generator when it loads and tells whoever runs the world in chat.
 
 ## Controls

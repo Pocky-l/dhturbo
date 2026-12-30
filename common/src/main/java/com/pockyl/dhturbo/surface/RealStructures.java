@@ -165,9 +165,8 @@ public final class RealStructures implements GameLoad.Keeper {
         this.seaLevel = sampler.seaLevel();
         this.heightAccessor = LevelHeightAccessor.create(minY, height);
         // The real noises (with caves): structures probe heights the way chunk generation does.
-        this.randomState = RandomState.create(generator.generatorSettings().value(),
-                registries.lookupOrThrow(Registries.NOISE), seed);
-        sampler.binder().bind(randomState);
+        this.randomState = sampler.binder().create(() -> RandomState.create(generator.generatorSettings().value(),
+                registries.lookupOrThrow(Registries.NOISE), seed));
         this.state = ChunkGeneratorStructureState.createForNormal(randomState, seed, generator.getBiomeSource(),
                 registries.lookupOrThrow(Registries.STRUCTURE_SET));
         this.sets = state.possibleStructureSets().stream()
