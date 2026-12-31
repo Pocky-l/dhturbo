@@ -132,7 +132,7 @@ public final class ColumnBuilder {
         // of their own, not the game's tree feature).
         this.treeCalibration = fakeTrees
                 ? new TreeCalibration(realTrees != null && realTrees.plants() ? realTrees
-                        : new RealTrees(generator, sampler, seed, registries, dimensionType, true), sampler.seaLevel())
+                        : new RealTrees(generator, sampler, seed, registries, dimensionType, true), sampler.seaLevel(), this::place)
                 : null;
         RealLakes lakes = profile == null ? new RealLakes(generator, sampler, seed, registries, dimensionType) : null;
         this.realLakes = lakes == null || lakes.isEmpty() ? null : lakes;
@@ -205,8 +205,13 @@ public final class ColumnBuilder {
 
     /** What a biome looks like where its trees are not replayed; modded biomes learn their trees on first use. */
     public BiomeLook distantTrees(Holder<Biome> generatorBiome) {
+        return distantTrees(generatorBiome, 0, 0, 0);
+    }
+
+    /** Same around (x, z), where the biome stands, for a view {@code size} blocks wide: some biomes grow other trees elsewhere. */
+    private BiomeLook distantTrees(Holder<Biome> generatorBiome, int x, int z, int size) {
         BiomeLook look = BiomeLook.of(levelBiome.apply(generatorBiome));
-        return treeCalibration != null ? treeCalibration.look(generatorBiome, look) : look;
+        return treeCalibration != null ? treeCalibration.look(generatorBiome, look, x, z, size) : look;
     }
 
     public SurfaceSampler sampler() {
@@ -241,6 +246,8 @@ public final class ColumnBuilder {
         }
         long lap = System.nanoTime();
         boolean replay = !preview && realTrees != null && spacing <= REAL_TREES_MAX_SPACING;
+        // What data packs make of the ground shows with them: trees ask for it.
+        boolean shaped = replay && vanillaSurface != null && realTrees.shapesGround();
         // A margin of columns around the tile: slopes at the edges, and trees of neighbouring chunks.
         int margin = replay ? (RealTrees.MARGIN + spacing - 1) / spacing : 1;
         // Keep the area's lattice on vanilla's cell corners (multiples of 4 blocks): the tile's own corner is one.
@@ -270,15 +277,16 @@ public final class ColumnBuilder {
         }
         lap = BuildProfile.lap(Stage.STRUCTURES, lap);
         // Full-detail tiles run the surface rules once, over the area: trees check the ground they make.
-        BlockState[] tops = replay && spacing == 1 && vanillaSurface != null ? new BlockState[area.width * area.width] : null;
-        VanillaSurface.Column[] ruled = tops != null ? ruledArea(area, margin, tops) : null;
+        BlockState[] tops = shaped || replay && spacing == 1 && vanillaSurface != null ? new BlockState[area.width * area.width] : null;
+        VanillaSurface.Column[] ruled = tops != null ? ruledArea(area, margin, tops, shaped) : null;
         lap = BuildProfile.lap(Stage.TOPS, lap);
-        RealTrees.TileTrees trees = replay ? realTrees.plant(area, minX, minZ, width, tops) : null;
+        RealTrees.TileTrees trees = replay
+                ? realTrees.plant(area, minX, minZ, width, tops, shaped ? ruled : null) : null;
         lap = BuildProfile.lap(Stage.TREES, lap);
         RealLakes.Lake[] lakes = !preview && realLakes != null && spacing <= RealLakes.MAX_SPACING
                 ? realLakes.plan(minX, minZ, spacing, width)
                 : null;
-        long failures = (replay ? realTrees.takeFailures() : 0)
+        long failures = (trees != null ? realTrees.takeFailures() : 0)
                 + (realStructures != null ? realStructures.takeFailures() : 0);
         lap = BuildProfile.lap(Stage.LAKES, lap);
         // Columns are built in parallel bands of rows (each with its own surface rule pass), then handed to the sink in
@@ -338,6 +346,11 @@ public final class ColumnBuilder {
                                     : rules != null ? rules.column(x, z, area.height(i + edge, j + edge)) : null;
                             if (made != null) {
                                 columnBiome = made.biome();
+                            }
+                            BlockState[] ground = trees != null && trees.grounds() != null && !covered
+                                    ? trees.grounds()[i + j * width] : null;
+                            if (ground != null && made != null) {
+                                made = made.shaped(area.height(i + edge, j + edge), ground, defaultBlock);
                             }
                             column(points, x, z, area, i + edge, j + edge, canopy, treeTop, made, covered,
                                     replayedPlants, realPlant);
@@ -599,6 +612,17 @@ public final class ColumnBuilder {
         }
     }
 
+    /** The terrain of a square area at full detail, as trees see it. */
+    private VirtualLevel.Terrain place(RealTrees trees, int minX, int minZ, int size) {
+        SurfaceTile area = SurfaceTile.generate(sampler, minX, minZ, 1, size, 2, true);
+        if (vanillaSurface == null) {
+            return trees.terrain(area, null, null);
+        }
+        BlockState[] tops = new BlockState[size * size];
+        VanillaSurface.Column[] ruled = ruledArea(area, 0, tops, true);
+        return trees.terrain(area, tops, trees.shapesGround() ? ruled : null);
+    }
+
     /**
      * What the trees of the tile's biomes look like, for the biomes whose trees are drawn and not replayed. Looked up
      * before the columns: learning the trees of a biome runs tasks on the pool, and a band waiting for them would take
@@ -612,7 +636,8 @@ public final class ColumnBuilder {
             for (int i = margin; i < area.width - margin; i++) {
                 Holder<Biome> biome = area.biome(i, j);
                 if (biome != last && seen.add(biome) && !(replay && realTrees.replaysTrees(biome))) {
-                    looks.put(biome, distantTrees(biome));
+                    looks.put(biome, distantTrees(biome, area.minX + i * area.spacing, area.minZ + j * area.spacing,
+                            (area.width - 2 * margin) * area.spacing));
                 }
                 last = biome;
             }
@@ -625,8 +650,9 @@ public final class ColumnBuilder {
      * only ask for the block they would stand on.
      *
      * @param tops gets the top block of every column of the area, null where it is water
+     * @param whole columns around the tile too, not only their tops
      */
-    private VanillaSurface.Column[] ruledArea(SurfaceTile area, int margin, BlockState[] tops) {
+    private VanillaSurface.Column[] ruledArea(SurfaceTile area, int margin, BlockState[] tops, boolean whole) {
         VanillaSurface.Column[] ruled = new VanillaSurface.Column[area.width * area.width];
         int seaLevel = sampler.seaLevel();
         int end = area.width - margin;
@@ -636,19 +662,22 @@ public final class ColumnBuilder {
             int to = Math.min(area.width, first + BAND_ROWS);
             bands.add(() -> {
                 VanillaSurface.Pass rules = vanillaSurface.pass(area.minX, area.minZ + from * area.spacing,
-                        (x, z) -> Math.max(area.heightAt(x, z), seaLevel), true);
+                        area.spacing == 1 ? (x, z) -> Math.max(area.heightAt(x, z), seaLevel)
+                                : (x, z) -> (int) Math.round(Math.max(blendedHeight(area, x, z), seaLevel)), area.spacing == 1);
                 for (int j = from; j < to; j++) {
                     for (int i = 0; i < area.width; i++) {
                         int n = i + j * area.width;
                         int ground = area.heights[n];
-                        if (i >= margin && i < end && j >= margin && j < end) {
-                            VanillaSurface.Column column = rules.column(area.minX + i, area.minZ + j, ground).copy();
+                        int x = area.minX + i * area.spacing;
+                        int z = area.minZ + j * area.spacing;
+                        if (whole || i >= margin && i < end && j >= margin && j < end) {
+                            VanillaSurface.Column column = rules.column(x, z, ground).copy();
                             ruled[n] = column;
                             if (ground >= seaLevel && column.top() > column.bottom()) {
                                 tops[n] = column.at(column.top() - 1);
                             }
                         } else if (ground >= seaLevel) {
-                            tops[n] = rules.top(area.minX + i, area.minZ + j, ground);
+                            tops[n] = rules.top(x, z, ground);
                         }
                     }
                 }

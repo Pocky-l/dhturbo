@@ -30,48 +30,109 @@ import java.util.concurrent.ConcurrentHashMap;
  * hand and modded ones only by a few tags, so most modded biomes had no trees past tree replay (Regions Unexplored: 44 of
  * 99 biomes that grow trees), and the rest showed oaks or spruces. Once per biome, its surface vegetation is replayed on
  * flat ground made of that biome alone, and the trees that grew give the coverage, blocks, heights and crown shape.
+ * <p>
+ * Data packs change the vanilla biomes too, let noise decide which trees a biome grows, and plant them only on the ground,
+ * heights and slopes they made. In such worlds a biome is learnt where it stands, and anew for every {@link #REGION} blocks.
  */
 final class TreeCalibration {
     /** Chunks replayed per biome (a square); the outer ring only lets trees grow in from neighbours. */
     private static final int CHUNKS = 8;
     private static final int MEASURED_FROM = 1;
-    private static final int MEASURED_TO = CHUNKS - 1;
+    /** Same for a biome learnt where it stands. */
+    private static final int PLACE_CHUNKS = 5;
+    /** Columns of a biome that tell enough of its trees. */
+    private static final int ENOUGH_COLUMNS = 1024;
     private static final int CROWN_REACH = 2;
     private static final int MIN_TREE_HEIGHT = 4;
 
     private final RealTrees trees;
+    /** Size of the areas a biome with trees by noise is learnt for: small enough to follow the noise, large enough to pay. */
+    private static final int REGION = 4096;
+    private static final int MAX_LEARNT = 4096;
+
     private final int ground;
-    private final Map<Holder<Biome>, Optional<Learnt>> learnt = new ConcurrentHashMap<>();
+    private final Places places;
+    private final Map<Place, Optional<Learnt>> learnt = new ConcurrentHashMap<>();
+
+    /** A biome, and for {@link RealTrees#varied} ones the corner of the area. */
+    private record Place(Holder<Biome> biome, int x, int z) {
+    }
+
+    /** Makes the terrain of an area, {@code size} blocks wide. */
+    @FunctionalInterface
+    interface Places {
+        VirtualLevel.Terrain at(RealTrees trees, int minX, int minZ, int size);
+    }
 
     private record Learnt(BiomeLook.Tree tree, double coverage) {
     }
 
-    TreeCalibration(RealTrees trees, int seaLevel) {
+    TreeCalibration(RealTrees trees, int seaLevel, Places places) {
         this.trees = trees;
+        this.places = places;
         this.ground = seaLevel + 1;
     }
 
     /**
      * @param generatorBiome the generator's holder (it has the features)
      * @param look           what the biome looks like otherwise ({@link BiomeLook#of} of the level's holder)
+     * @param x              a place where the biome stands
+     * @param size           how much of the world is drawn at once: wide tiles learn once
      */
-    BiomeLook look(Holder<Biome> generatorBiome, BiomeLook look) {
-        if (generatorBiome.unwrapKey().map(key -> key.location().getNamespace().equals("minecraft")).orElse(true)) {
+    BiomeLook look(Holder<Biome> generatorBiome, BiomeLook look, int x, int z, int size) {
+        if (!trees.changed(generatorBiome)
+                && generatorBiome.unwrapKey().map(key -> key.location().getNamespace().equals("minecraft")).orElse(true)) {
             return look;
         }
-        Optional<Learnt> known = learnt.get(generatorBiome);
+        // Without anything that depends on the place one flat sample does for the whole world.
+        boolean placed = trees.shapesGround() || trees.varied(generatorBiome);
+        int region = Math.max(REGION, size);
+        Place place = placed ? new Place(generatorBiome, Math.floorDiv(x, region), Math.floorDiv(z, region))
+                : new Place(generatorBiome, 0, 0);
+        Optional<Learnt> known = learnt.get(place);
         if (known == null) {
             // Not computeIfAbsent: the replay runs tasks on the pool, which may come back here for another biome.
-            known = Optional.ofNullable(learn(generatorBiome));
-            learnt.putIfAbsent(generatorBiome, known);
+            if (learnt.size() >= MAX_LEARNT) {
+                learnt.clear();
+            }
+            known = Optional.ofNullable(placed ? learnAt(place, x, z)
+                    : learn(generatorBiome, flat(generatorBiome), 0, 0, CHUNKS));
+            learnt.putIfAbsent(place, known);
         }
-        return known.map(tree -> new BiomeLook(look.top(), look.underwater(), tree.tree(), tree.coverage())).orElse(look);
+        return known.map(tree -> new BiomeLook(look.top(), look.underwater(), tree.tree(), tree.coverage()))
+                .orElse(trees.changed(generatorBiome) && trees.knowsAll(generatorBiome)
+                        ? new BiomeLook(look.top(), look.underwater(), null, 0) : look);
     }
 
     @Nullable
-    private Learnt learn(Holder<Biome> biome) {
+    private Learnt learnAt(Place place, int x, int z) {
+        int size = PLACE_CHUNKS * 16;
+        int minX = (x >> 4 << 4) - size / 2;
+        int minZ = (z >> 4 << 4) - size / 2;
+        VirtualLevel.Terrain terrain = places.at(trees, minX, minZ, size);
         long start = System.nanoTime();
-        VirtualLevel.Terrain flat = new VirtualLevel.Terrain() {
+        Long2ObjectMap<BlockState> writes = grow(place.biome(), terrain, minX, minZ, PLACE_CHUNKS);
+        if (writes == null) {
+            return null;
+        }
+        // The other biomes that cover enough of it are learnt along the way.
+        Map<Holder<Biome>, Integer> covers = new HashMap<>();
+        for (int i = MEASURED_FROM * 16; i < size - 16; i += 4) {
+            for (int j = MEASURED_FROM * 16; j < size - 16; j += 4) {
+                covers.merge(terrain.biome(minX + i, terrain.ground(minX + i, minZ + j), minZ + j), 16, Integer::sum);
+            }
+        }
+        covers.forEach((biome, columns) -> {
+            Place other = new Place(biome, place.x(), place.z());
+            if (columns >= ENOUGH_COLUMNS && biome != place.biome() && !learnt.containsKey(other)) {
+                learnt.putIfAbsent(other, Optional.ofNullable(measure(biome, terrain, writes, minX, minZ, PLACE_CHUNKS, start)));
+            }
+        });
+        return measure(place.biome(), terrain, writes, minX, minZ, PLACE_CHUNKS, start);
+    }
+
+    private VirtualLevel.Terrain flat(Holder<Biome> biome) {
+        return new VirtualLevel.Terrain() {
             @Override
             public int ground(int x, int z) {
                 return ground;
@@ -87,15 +148,30 @@ final class TreeCalibration {
                 return biome;
             }
         };
-        Long2ObjectMap<BlockState> writes;
+    }
+
+    @Nullable
+    private Learnt learn(Holder<Biome> biome, VirtualLevel.Terrain terrain, int minX, int minZ, int chunks) {
+        long start = System.nanoTime();
+        Long2ObjectMap<BlockState> writes = grow(biome, terrain, minX, minZ, chunks);
+        return writes == null ? null : measure(biome, terrain, writes, minX, minZ, chunks, start);
+    }
+
+    @Nullable
+    private Long2ObjectMap<BlockState> grow(Holder<Biome> biome, VirtualLevel.Terrain terrain, int minX, int minZ, int chunks) {
         try {
-            writes = trees.place(0, 0, CHUNKS * 16, flat);
+            return trees.place(minX, minZ, chunks * 16, terrain);
         } catch (RuntimeException e) {
             DhTurbo.LOGGER.debug("Could not learn the trees of {}", biome, e);
             return null;
         }
+    }
+
+    @Nullable
+    private Learnt measure(Holder<Biome> biome, VirtualLevel.Terrain terrain, Long2ObjectMap<BlockState> writes, int minX, int minZ,
+                           int chunks, long start) {
         int from = MEASURED_FROM * 16;
-        int to = MEASURED_TO * 16;
+        int to = (chunks - 1) * 16;
         // Per measured column: the highest wood or leaves above the ground, and whether a trunk stands on the ground.
         Long2IntMap top = new Long2IntOpenHashMap();
         top.defaultReturnValue(-1);
@@ -113,6 +189,11 @@ final class TreeCalibration {
                 continue;
             }
             pos.set(entry.getLongKey());
+            int ground = terrain.ground(pos.getX(), pos.getZ());
+            if (terrain.biome(pos.getX(), ground, pos.getZ()) != biome) {
+                continue;
+            }
+            pos.move(-minX, 0, -minZ);
             if (pos.getX() < from || pos.getX() >= to || pos.getZ() < from || pos.getZ() >= to) {
                 continue;
             }
@@ -132,7 +213,12 @@ final class TreeCalibration {
                 }
             }
         }
-        int columns = (to - from) * (to - from);
+        int columns = 0;
+        for (int x = from; x < to; x++) {
+            for (int z = from; z < to; z++) {
+                columns += terrain.biome(minX + x, terrain.ground(minX + x, minZ + z), minZ + z) == biome ? 1 : 0;
+            }
+        }
         double coverage = top.size() / (double) columns;
         if (leaves.isEmpty() || trunks.isEmpty() || coverage < 0.003) {
             log(biome, "no trees", start);
