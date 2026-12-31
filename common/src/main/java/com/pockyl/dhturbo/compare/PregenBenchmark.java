@@ -107,7 +107,7 @@ public final class PregenBenchmark {
         try {
             Files.write(server.getServerDirectory().toPath().resolve("dhturbo-pregen.txt"),
                     List.of(result + " | " + com.pockyl.dhturbo.surface.BuildProfile.report() + " | "
-                            + com.pockyl.dhturbo.surface.ProfileFeatures.timesReport()),
+                            + com.pockyl.dhturbo.surface.FeatureTimes.report()),
                     StandardOpenOption.CREATE, StandardOpenOption.APPEND);
         } catch (IOException e) {
             DhTurbo.LOGGER.error("[pregen] cannot write the report", e);
