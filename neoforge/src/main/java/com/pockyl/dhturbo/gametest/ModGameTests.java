@@ -8,6 +8,8 @@ import net.minecraft.core.Registry;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.data.worldgen.features.MiscOverworldFeatures;
+import net.minecraft.data.worldgen.features.OreFeatures;
+import net.minecraft.data.worldgen.features.TreeFeatures;
 import net.minecraft.data.worldgen.placement.PlacementUtils;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
@@ -21,7 +23,13 @@ import net.minecraft.world.level.biome.BiomeManager;
 import net.minecraft.world.level.biome.Climate;
 import net.minecraft.world.level.biome.MultiNoiseBiomeSourceParameterList;
 import net.minecraft.world.level.levelgen.GenerationStep;
+import net.minecraft.world.level.levelgen.VerticalAnchor;
+import net.minecraft.world.level.levelgen.blockpredicates.BlockPredicate;
 import net.minecraft.world.level.levelgen.placement.InSquarePlacement;
+import net.minecraft.world.level.levelgen.placement.HeightRangePlacement;
+import net.minecraft.world.level.levelgen.placement.CountPlacement;
+import net.minecraft.world.level.levelgen.placement.BlockPredicateFilter;
+import net.minecraft.world.level.levelgen.placement.BiomeFilter;
 import net.minecraft.world.level.levelgen.structure.structures.JigsawStructure;
 import net.minecraft.world.level.levelgen.structure.Structure;
 import net.minecraft.world.level.levelgen.structure.StructureStart;
@@ -53,13 +61,16 @@ import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.levelgen.flat.FlatLevelGeneratorSettings;
 import net.minecraft.util.RandomSource;
+import net.minecraft.util.valueproviders.UniformInt;
 import net.minecraft.world.level.WorldGenLevel;
 import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.minecraft.world.level.levelgen.feature.ConfiguredFeature;
 import net.minecraft.world.level.levelgen.feature.Feature;
 import net.minecraft.world.level.levelgen.feature.FeaturePlaceContext;
+import net.minecraft.world.level.levelgen.feature.configurations.DiskConfiguration;
 import net.minecraft.world.level.levelgen.feature.configurations.NoneFeatureConfiguration;
 import net.minecraft.world.level.levelgen.feature.configurations.RandomPatchConfiguration;
+import net.minecraft.world.level.levelgen.feature.stateproviders.RuleBasedBlockStateProvider;
 import net.minecraft.world.level.levelgen.placement.PlacedFeature;
 import net.minecraft.world.level.levelgen.placement.PlacementContext;
 import net.minecraft.world.level.levelgen.placement.PlacementModifier;
@@ -928,6 +939,106 @@ public final class ModGameTests {
         DhTurbo.LOGGER.info("Lakes without a biome filter: {} columns near their biome, {} elsewhere", near, far);
         helper.assertTrue(near > 0, "No lake near its biome");
         helper.assertTrue(far == 0, far + " lake columns far from the only biome with the lake, " + near + " near it");
+        helper.succeed();
+    }
+
+    /**
+     * Data packs shape the ground and grow trees in other steps than the vegetation (GH #25): disks before anything grows, trees
+     * that only stand on what a disk made, and trees over a blob of granite. All of it shows up to 4-block columns, wider ones
+     * still get the trees.
+     */
+    @GameTest(template = "empty", timeoutTicks = 2400)
+    public static void dataPacksShapeDistantGround(GameTestHelper helper) {
+        RegistryAccess registries = helper.getLevel().registryAccess();
+        var configured = registries.lookupOrThrow(Registries.CONFIGURED_FEATURE);
+        Holder<ConfiguredFeature<?, ?>> mud = Holder.direct(new ConfiguredFeature<>(Feature.DISK, new DiskConfiguration(
+                RuleBasedBlockStateProvider.simple(Blocks.MUD), BlockPredicate.matchesTag(BlockTags.DIRT), UniformInt.of(3, 7), 2)));
+        PlacedFeature mudDisks = new PlacedFeature(mud, List.of(CountPlacement.of(24), InSquarePlacement.spread(),
+                PlacementUtils.HEIGHTMAP_OCEAN_FLOOR, BiomeFilter.biome()));
+        PlacedFeature granite = new PlacedFeature(Holder.direct(configured.getValueOrThrow(OreFeatures.ORE_GRANITE)),
+                List.of(CountPlacement.of(20), InSquarePlacement.spread(),
+                        HeightRangePlacement.uniform(VerticalAnchor.absolute(50), VerticalAnchor.absolute(110)), BiomeFilter.biome()));
+        PlacedFeature oaksOnMud = new PlacedFeature(Holder.direct(configured.getValueOrThrow(TreeFeatures.OAK)),
+                List.of(CountPlacement.of(4), InSquarePlacement.spread(), PlacementUtils.HEIGHTMAP_WORLD_SURFACE,
+                        BlockPredicateFilter.forPredicate(BlockPredicate.matchesBlocks(new BlockPos(0, -1, 0), Blocks.MUD)), BiomeFilter.biome()));
+        PlacedFeature birchesOverGranite = new PlacedFeature(Holder.direct(configured.getValueOrThrow(TreeFeatures.BIRCH)),
+                List.of(CountPlacement.of(4), InSquarePlacement.spread(), PlacementUtils.HEIGHTMAP_WORLD_SURFACE,
+                        BlockPredicateFilter.forPredicate(BlockPredicate.matchesBlocks(new BlockPos(0, -7, 0), Blocks.GRANITE)), BiomeFilter.biome()));
+        BiomeGenerationSettings with = new BiomeGenerationSettings.PlainBuilder()
+                .addFeature(GenerationStep.Decoration.RAW_GENERATION, Holder.direct(mudDisks))
+                .addFeature(GenerationStep.Decoration.LOCAL_MODIFICATIONS, Holder.direct(granite))
+                .addFeature(GenerationStep.Decoration.SURFACE_STRUCTURES, Holder.direct(oaksOnMud))
+                .addFeature(GenerationStep.Decoration.TOP_LAYER_MODIFICATION, Holder.direct(birchesOverGranite)).build();
+        var settings = registries.lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(NoiseGeneratorSettings.OVERWORLD);
+        var source = MultiNoiseBiomeSource.createFromPreset(registries.lookupOrThrow(Registries.MULTI_NOISE_BIOME_SOURCE_PARAMETER_LIST)
+                .getOrThrow(MultiNoiseBiomeSourceParameterLists.OVERWORLD));
+        NoiseBasedChunkGenerator generator = new NoiseBasedChunkGenerator(source, settings) {
+            @Override
+            public BiomeGenerationSettings getBiomeGenerationSettings(Holder<Biome> biome) {
+                return biome.is(BiomeTags.IS_FOREST) ? with : BiomeGenerationSettings.EMPTY;
+            }
+        };
+        ColumnBuilder builder = new ColumnBuilder(generator, registries, helper.getLevel().dimensionType(), SEED,
+                UnaryOperator.identity(), null);
+        for (int spacing : new int[] {1, 4, 16}) {
+            int[] seen = new int[4];
+            int size = SurfaceBenchmark.TILE_WIDTH * spacing;
+            for (int tile = 0; tile < (spacing == 1 ? 40 : spacing == 4 ? 6 : 2); tile++) {
+                builder.build(Math.floorDiv(tile * 700, size) * size, Math.floorDiv(tile * 300, size) * size, spacing,
+                        SurfaceBenchmark.TILE_WIDTH, (i, j, biome, layers) -> {
+                    seen[0] += biome.is(BiomeTags.IS_FOREST) ? 1 : 0;
+                    for (ColumnBuilder.Layer layer : layers) {
+                        seen[1] += layer.state().is(Blocks.MUD) ? 1 : 0;
+                        seen[2] += layer.state().is(Blocks.OAK_LEAVES) ? 1 : 0;
+                        seen[3] += layer.state().is(Blocks.BIRCH_LEAVES) ? 1 : 0;
+                    }
+                });
+            }
+            DhTurbo.LOGGER.info("Ground of data packs at {}-block columns: {} forest columns, {} mud, {} oak leaves, {} birch leaves",
+                    spacing, seen[0], seen[1], seen[2], seen[3]);
+            helper.assertTrue(seen[0] > 100, "Too few forest columns at " + spacing + ": " + seen[0]);
+            helper.assertTrue(seen[2] > seen[0] / 100, "Oaks on mud missing at " + spacing + "-block columns: " + seen[2]);
+            // Wider columns only get the look of the trees learnt there.
+            if (spacing <= 4) {
+                helper.assertTrue(seen[1] > seen[0] / 2, "Mud disks missing at " + spacing + "-block columns: " + seen[1] + " of " + seen[0]);
+                helper.assertTrue(seen[3] > seen[0] / 200, "Birches over granite missing at " + spacing + "-block columns: " + seen[3]);
+            }
+        }
+        helper.succeed();
+    }
+
+    /** Disks that overlap many times over skip what they asked before: the ground must come out as from the game's own feature. */
+    @GameTest(template = "empty")
+    public static void disksFollowVanilla(GameTestHelper helper) {
+        ServerLevel server = helper.getLevel();
+        Holder<Biome> biome = server.registryAccess().lookupOrThrow(Registries.BIOME).getOrThrow(Biomes.PLAINS);
+        ChunkGenerator generator = server.getChunkSource().getGenerator();
+        // Grows from the blocks beside it, so every disk changes what the next one finds.
+        BlockPredicate besideStone = BlockPredicate.allOf(BlockPredicate.matchesTag(BlockTags.DIRT), BlockPredicate.anyOf(
+                BlockPredicate.matchesBlocks(new BlockPos(1, 0, 0), Blocks.STONE), BlockPredicate.matchesBlocks(new BlockPos(0, -1, 2), Blocks.STONE),
+                BlockPredicate.matchesBlocks(new BlockPos(0, 1, 0), Blocks.SAND)));
+        List<DiskConfiguration> disks = List.of(
+                new DiskConfiguration(RuleBasedBlockStateProvider.simple(Blocks.STONE), besideStone, UniformInt.of(2, 7), 3),
+                new DiskConfiguration(RuleBasedBlockStateProvider.simple(Blocks.SAND), BlockPredicate.matchesBlocks(Blocks.GRASS_BLOCK),
+                        UniformInt.of(0, 2), 1));
+        WorldGenLevel plain = VirtualLevels.flat(80, biome, SEED, -64, 384, server.registryAccess(), server.dimensionType());
+        WorldGenLevel fast = VirtualLevels.shapingGround(VirtualLevels.flat(80, biome, SEED, -64, 384, server.registryAccess(),
+                server.dimensionType()), 0, 0, 64);
+        for (WorldGenLevel level : List.of(plain, fast)) {
+            RandomSource random = RandomSource.create(SEED);
+            for (int n = 0; n < 400; n++) {
+                DiskConfiguration disk = disks.get(n / 20 % 2);
+                BlockPos at = new BlockPos(random.nextInt(48) + 8, 77 + random.nextInt(5), random.nextInt(48) + 8);
+                new PlacedFeature(Holder.direct(new ConfiguredFeature<>(Feature.DISK, disk)), List.of()).place(level, generator, random, at);
+            }
+        }
+        int changed = 0;
+        for (BlockPos pos : BlockPos.betweenClosed(-8, 73, -8, 72, 81, 72)) {
+            BlockState expected = plain.getBlockState(pos);
+            helper.assertTrue(expected == fast.getBlockState(pos), "At " + pos + ": " + fast.getBlockState(pos) + " instead of " + expected);
+            changed += expected.is(Blocks.STONE) && pos.getY() > 76 || expected.is(Blocks.SAND) ? 1 : 0;
+        }
+        helper.assertTrue(changed > 500, "The disks changed next to nothing: " + changed);
         helper.succeed();
     }
 

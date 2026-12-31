@@ -46,15 +46,11 @@ public final class ProfileFeatures {
     private static final int MAX_SPACING_UNDER_CEILING = 2;
     /** Chunks this far from a tile are replayed: a feature reaches into the chunks around its own. */
     private static final int CHUNK_REACH = 16;
-    private static final GenerationStep.Decoration[] STEPS = {GenerationStep.Decoration.RAW_GENERATION,
-            GenerationStep.Decoration.SURFACE_STRUCTURES, GenerationStep.Decoration.UNDERGROUND_DECORATION,
-            GenerationStep.Decoration.VEGETAL_DECORATION};
+    /** All of them: data packs grow their trees and pillars in whichever step suits them. */
+    private static final GenerationStep.Decoration[] STEPS = GenerationStep.Decoration.values();
     /** Inside the rock or too small to see. */
     private static final Set<Feature<?>> HIDDEN = Set.of(Feature.ORE, Feature.SCATTERED_ORE, Feature.SPRING, Feature.REPLACE_BLOBS);
     private static final Map<String, Boolean> REPORTED = new ConcurrentHashMap<>();
-    /** Developer switch {@code -Ddhturbo.featureTimes=true}: time spent per placed feature, for {@link #timesReport}. */
-    private static final boolean TIMED = Boolean.getBoolean(DhTurbo.MOD_ID + ".featureTimes");
-    private static final Map<String, LongAdder> TIMES = new ConcurrentHashMap<>();
 
     private final NoiseBasedChunkGenerator generator;
     private final SurfaceSampler sampler;
@@ -111,22 +107,6 @@ public final class ProfileFeatures {
             stepFeatures.add(features);
             biomeFeatures.add(perBiome);
         }
-    }
-
-    private String name(PlacedFeature feature) {
-        return String.valueOf(registries.lookupOrThrow(net.minecraft.core.registries.Registries.PLACED_FEATURE).getKey(feature));
-    }
-
-    /** The placed features that took the most time since the start, with {@code -Ddhturbo.featureTimes=true}; empty otherwise. */
-    public static String timesReport() {
-        long total = TIMES.values().stream().mapToLong(LongAdder::sum).sum();
-        if (total == 0) {
-            return "";
-        }
-        StringBuilder out = new StringBuilder(String.format(java.util.Locale.ROOT, "features %.0f s:", total / 1e9));
-        TIMES.entrySet().stream().sorted((a, b) -> Long.compare(b.getValue().sum(), a.getValue().sum())).limit(15)
-                .forEach(e -> out.append(String.format(java.util.Locale.ROOT, " %s %.0f%%;", e.getKey(), 100.0 * e.getValue().sum() / total)));
-        return out.toString();
     }
 
     private static boolean visible(PlacedFeature feature) {
@@ -260,7 +240,7 @@ public final class ProfileFeatures {
             for (int index = features.nextSetBit(0); index >= 0; index = features.nextSetBit(index + 1)) {
                 random.setFeatureSeed(decorationSeed, index, STEPS[s].ordinal());
                 PlacedFeature feature = stepFeatures.get(s).get(index);
-                long start = TIMED ? System.nanoTime() : 0L;
+                long start = FeatureTimes.start();
                 try {
                     feature.placeWithBiomeCheck(level.view, (ChunkGenerator) generator, random, origin);
                 } catch (VirtualLevel.NoEntities e) {
@@ -272,9 +252,7 @@ public final class ProfileFeatures {
                         DhTurbo.LOGGER.info("Feature failed on the virtual level and is skipped there: {}", key, e);
                     }
                 } finally {
-                    if (TIMED) {
-                        TIMES.computeIfAbsent(name(feature), k -> new LongAdder()).add(System.nanoTime() - start);
-                    }
+                    FeatureTimes.stop(feature, registries, start);
                 }
             }
         }

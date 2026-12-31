@@ -49,6 +49,8 @@ neoForge {
             systemProperty 'dhturbo.compare', providers.gradleProperty('compareAreas').getOrElse('48')
             systemProperty 'dhturbo.compare.exit', 'true'
             systemProperty 'dhturbo.compare.spacings', providers.gradleProperty('compareSpacings').getOrElse('1,4')
+            // -PfeatureTimes=true: time per placed feature in the report (surface/FeatureTimes).
+            systemProperty 'dhturbo.featureTimes', providers.gradleProperty('featureTimes').getOrElse('false')
             // -PcompareExact=<spacing>: tiles up to this column width come from real generation (surface/ExactChunks).
             systemProperty 'dhturbo.compare.exact', providers.gradleProperty('compareExact').getOrElse('0')
             systemProperty 'dhturbo.compare.probe', providers.gradleProperty('compareProbe').getOrElse('')
@@ -76,7 +78,7 @@ neoForge {
             systemProperty 'dhturbo.pregen', providers.gradleProperty('pregenRadius').getOrElse('64')
             systemProperty 'dhturbo.pregen.label', providers.gradleProperty('pregenLabel').getOrElse('run')
             // -PpregenDimension=minecraft:the_nether: the dimension to pregenerate (default the overworld).
-            // -PfeatureTimes=true: time per placed feature in the report (surface/ProfileFeatures).
+            // -PfeatureTimes=true: time per placed feature in the report (surface/FeatureTimes).
             systemProperty 'dhturbo.featureTimes', providers.gradleProperty('featureTimes').getOrElse('false')
             systemProperty 'dhturbo.pregen.dimension', providers.gradleProperty('pregenDimension').getOrElse('minecraft:overworld')
             // -PpregenExact=true: afterwards checks the exact pass through Distant Horizons' own chunk path.

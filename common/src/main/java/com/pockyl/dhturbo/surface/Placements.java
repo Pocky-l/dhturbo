@@ -3,14 +3,21 @@ package com.pockyl.dhturbo.surface;
 import it.unimi.dsi.fastutil.objects.Reference2BooleanOpenHashMap;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.util.RandomSource;
 import net.minecraft.util.valueproviders.IntProvider;
 import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.feature.ConfiguredFeature;
 import net.minecraft.world.level.levelgen.feature.Feature;
+import net.minecraft.world.level.levelgen.feature.configurations.DiskConfiguration;
 import net.minecraft.world.level.levelgen.feature.configurations.FeatureConfiguration;
+import net.minecraft.world.level.levelgen.feature.configurations.OreConfiguration;
+import net.minecraft.world.level.levelgen.feature.configurations.SimpleBlockConfiguration;
+import net.minecraft.world.level.levelgen.feature.stateproviders.SimpleStateProvider;
 import net.minecraft.world.level.levelgen.placement.BiomeFilter;
+import net.minecraft.world.level.levelgen.placement.BlockPredicateFilter;
 import net.minecraft.world.level.levelgen.placement.CountOnEveryLayerPlacement;
 import net.minecraft.world.level.levelgen.placement.CountPlacement;
 import net.minecraft.world.level.levelgen.placement.HeightmapPlacement;
@@ -39,10 +46,16 @@ import java.util.List;
  * its positions first. Modifiers this class does not know (those of mods) are asked for their stream as in vanilla.
  */
 final class Placements {
+    private static final RandomSource NO_CHANCE = RandomSource.create(0L);
+
     private final VirtualLevel level;
     /** Answers of the biome filter for one feature: vanilla hashes the whole feature every time. */
     private final Reference2BooleanOpenHashMap<Holder<Biome>> grows = new Reference2BooleanOpenHashMap<>();
     private PlacedFeature growing;
+    /** {@link #settled} of the feature being placed. */
+    private int settled = Integer.MAX_VALUE;
+    private PlacedFeature settling;
+    private int settlingFrom;
 
     Placements(VirtualLevel level) {
         this.level = level;
@@ -67,6 +80,18 @@ final class Placements {
      */
     private boolean placeConfigured(PlacedFeature feature, ConfiguredFeature<?, ?> configured, PlacementContext context,
                                     RandomSource random, BlockPos pos) {
+        GroundFeatures ground = level.groundFeatures();
+        if (ground != null) {
+            if (configured.feature() == Feature.DISK && configured.config() instanceof DiskConfiguration disk) {
+                return ground.disk(disk, random, pos);
+            }
+            if (configured.feature() == Feature.ORE && configured.config() instanceof OreConfiguration ore) {
+                return ground.vein(ore, random, pos);
+            }
+            if (ground.tooDeep(pos)) {
+                return false;
+            }
+        }
         if (StreamsReflowing.INSTALLED || FailingFeatures.hooked(feature)) {
             return placeWithoutHooks(configured, context, random, pos);
         }
@@ -89,13 +114,54 @@ final class Placements {
     }
 
     boolean place(PlacedFeature feature, PlacementContext context, RandomSource random, BlockPos pos, Placer placer) {
-        return place(feature.placement(), 0, context, random, pos, placer);
+        GroundFeatures ground = level.groundFeatures();
+        if (ground == null) {
+            return place(feature.placement(), 0, context, random, pos, placer);
+        }
+        int before = settled;
+        if (feature != settling) {
+            settling = feature;
+            settlingFrom = settled(feature);
+        }
+        settled = settlingFrom;
+        try {
+            return place(feature.placement(), 0, context, random, pos, placer);
+        } finally {
+            settled = before;
+        }
+    }
+
+    /**
+     * For a feature that puts one certain block: from which modifier on its place is final and chance has no say, so that
+     * places between the columns a tile shows can be left there. {@code Integer.MAX_VALUE} for all others.
+     */
+    private static int settled(PlacedFeature feature) {
+        ConfiguredFeature<?, ?> configured = feature.feature().value();
+        if (configured.feature() != Feature.SIMPLE_BLOCK || !(configured.config() instanceof SimpleBlockConfiguration block)
+                || block.toPlace().getClass() != SimpleStateProvider.class) {
+            return Integer.MAX_VALUE;
+        }
+        BlockState state = block.toPlace().getState(NO_CHANCE, BlockPos.ZERO);
+        // Wide columns show wood and leaves from anywhere in them.
+        if (state.is(BlockTags.LEAVES) || state.is(BlockTags.LOGS)) {
+            return Integer.MAX_VALUE;
+        }
+        List<PlacementModifier> modifiers = feature.placement();
+        int from = modifiers.size();
+        while (from > 0 && (modifiers.get(from - 1).getClass() == BlockPredicateFilter.class
+                || modifiers.get(from - 1).getClass() == BiomeFilter.class)) {
+            from--;
+        }
+        return from;
     }
 
     private boolean place(List<PlacementModifier> modifiers, int from, PlacementContext context, RandomSource random,
                           BlockPos start, Placer placer) {
         BlockPos pos = start;
         for (int i = from; i < modifiers.size(); i++) {
+            if (i >= settled && level.groundFeatures().between(pos)) {
+                return false;
+            }
             PlacementModifier modifier = modifiers.get(i);
             Class<?> type = modifier.getClass();
             int next = i + 1;
@@ -137,7 +203,7 @@ final class Placements {
                 return placed[0];
             }
         }
-        return placer.at(pos);
+        return (modifiers.size() < settled || !level.groundFeatures().between(pos)) && placer.at(pos);
     }
 
     /** Modifiers that hand on their position a number of times; a mod's own may do more than that. */

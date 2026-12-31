@@ -26,6 +26,7 @@ import com.pockyl.dhturbo.platform.Platform;
 import com.pockyl.dhturbo.surface.BuildProfile;
 import com.pockyl.dhturbo.surface.ColumnBuilder;
 import com.pockyl.dhturbo.surface.ExactChunks;
+import com.pockyl.dhturbo.surface.FeatureTimes;
 import com.pockyl.dhturbo.surface.NoiseBinder;
 import com.pockyl.dhturbo.surface.RealStructures;
 import com.pockyl.dhturbo.surface.TerrainCheck;
@@ -102,16 +103,20 @@ public final class GenerationComparison {
                     }
                 }
             }
-            Path file = server.getServerDirectory().resolve("dhturbo-compare.txt");
-            Files.write(file, report);
-            report.forEach(line -> DhTurbo.LOGGER.info("[compare] {}", line));
-            DhTurbo.LOGGER.info("[compare] report written to {}", file.toAbsolutePath());
+            finish(server, report);
         } catch (IOException | RuntimeException e) {
             DhTurbo.LOGGER.error("[compare] comparison failed", e);
         }
         if (Boolean.getBoolean(DhTurbo.MOD_ID + ".compare.exit")) {
             server.halt(false);
         }
+    }
+
+    private static void finish(MinecraftServer server, List<String> report) throws IOException {
+        Path file = server.getServerDirectory().resolve("dhturbo-compare.txt");
+        Files.write(file, report);
+        report.forEach(line -> DhTurbo.LOGGER.info("[compare] {}", line));
+        DhTurbo.LOGGER.info("[compare] report written to {}", file.toAbsolutePath());
     }
 
     /**
@@ -195,6 +200,9 @@ public final class GenerationComparison {
         }
         report.add(timing.toString());
         report.addAll(profiles);
+        if (!FeatureTimes.report().isEmpty()) {
+            report.add(FeatureTimes.report());
+        }
         if (builder.vanillaSurface() != null) {
             long begin = System.nanoTime();
             for (int n = 0; n < 100; n++) {
