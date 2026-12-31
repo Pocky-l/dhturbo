@@ -1,5 +1,7 @@
 package com.pockyl.dhturbo.surface;
 
+import it.unimi.dsi.fastutil.ints.Int2IntMap;
+import it.unimi.dsi.fastutil.ints.Int2IntRBTreeMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectSortedMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
@@ -13,6 +15,7 @@ import net.minecraft.core.RegistryAccess;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.FeatureSorter;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkGenerator;
@@ -23,6 +26,8 @@ import net.minecraft.world.level.levelgen.XoroshiroRandomSource;
 import net.minecraft.world.level.levelgen.feature.AbstractHugeMushroomFeature;
 import net.minecraft.world.level.levelgen.feature.TreeFeature;
 import net.minecraft.world.level.levelgen.placement.HeightmapPlacement;
+import net.minecraft.world.level.levelgen.placement.NoiseBasedCountPlacement;
+import net.minecraft.world.level.levelgen.placement.NoiseThresholdCountPlacement;
 import net.minecraft.world.level.levelgen.placement.PlacedFeature;
 
 import com.pockyl.dhturbo.DhTurbo;
@@ -32,8 +37,10 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.BitSet;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -70,17 +77,32 @@ public final class RealTrees {
     private final int minY;
     private final int height;
     private final int seaLevel;
-    private final List<PlacedFeature> stepFeatures;
-    private final Object2IntMap<PlacedFeature> indices = new Object2IntOpenHashMap<>();
+    /** Every feature replayed anywhere, in the order the game places them. */
+    private final List<Replayed> features = new ArrayList<>();
     /**
-     * Per biome: indices of its features in this step that are replayed, ascending (vanilla's placement order): trees,
-     * and with {@code plants} every other vegetation feature too.
+     * Per biome: which of {@link #features} it grows, ascending: trees, with {@code plants} every other vegetation feature
+     * too, and what data packs put on the surface in other steps ({@link GroundFeatures#shows}).
      */
     private final Map<Holder<Biome>, int[]> biomeTrees = new HashMap<>();
     private final Set<Holder<Biome>> replayedTrees = new HashSet<>();
+    /** Biomes with features of data packs or mods on their surface, whatever the biome's own name is. */
+    private final Set<Holder<Biome>> changedBiomes = new HashSet<>();
+    /** Biomes that grow trees by noise: other trees in other places. */
+    private final Set<Holder<Biome>> variedBiomes = new HashSet<>();
+    /** Biomes whose vegetation is replayed whole: no trees there means none in the world. */
+    private final Set<Holder<Biome>> knownBiomes = new HashSet<>();
+    private final boolean shapesGround;
+    private final GroundFeatures.Reaches reaches;
     private final boolean plants;
     private final LongAdder failures = new LongAdder();
     private static final Map<String, Boolean> REPORTED = new ConcurrentHashMap<>();
+
+    /** To learn what trees look like the ground only has to be right on average; at every block it cost a fifth of a fill. */
+    private static final int LEARNING_GROUND_SPACING = 4;
+
+    /** A feature with its place in the game's order: the step and the index in it make its seed. */
+    private record Replayed(PlacedFeature feature, int step, int index, BlockNeeds needs) {
+    }
 
     /**
      * @param plants replay all vegetation features, not only trees: the columns then carry the game's own grass and
@@ -101,23 +123,128 @@ public final class RealTrees {
         List<FeatureSorter.StepFeatureData> perStep = FeatureSorter.buildFeaturesPerStep(
                 List.copyOf(generator.getBiomeSource().possibleBiomes()),
                 biome -> generator.getBiomeGenerationSettings(biome).features(), true);
-        this.stepFeatures = STEP < perStep.size() ? perStep.get(STEP).features() : List.of();
-        for (int i = 0; i < stepFeatures.size(); i++) {
-            indices.put(stepFeatures.get(i), i);
-        }
+        this.reaches = new GroundFeatures.Reaches(registries);
+        Map<Holder<Biome>, List<HolderSet<PlacedFeature>>> biomes = new HashMap<>();
         for (Holder<Biome> biome : generator.getBiomeSource().possibleBiomes()) {
-            biomeTrees.put(biome, treeIndices(biome));
-            if (generator.getBiomeGenerationSettings(biome).features().size() > STEP
-                    && generator.getBiomeGenerationSettings(biome).features().get(STEP).stream()
-                    .anyMatch(holder -> growsTrees(holder.value()))) {
-                replayedTrees.add(biome);
+            biomes.put(biome, generator.getBiomeGenerationSettings(biome).features());
+        }
+        // What data packs and mods put on the surface, and the blocks underground their placements ask for.
+        Set<PlacedFeature> foreign = Collections.newSetFromMap(new IdentityHashMap<>());
+        biomes.values().forEach(steps -> steps.forEach(step -> step.forEach(holder -> {
+            if (GroundFeatures.shows(holder)) {
+                foreign.add(holder.value());
+            }
+        })));
+        Set<Block> asked = GroundFeatures.askedBelow(foreign, registries);
+        boolean ground = false;
+        Map<Holder<Biome>, BitSet> chosen = new HashMap<>();
+        for (int step = 0; step < perStep.size(); step++) {
+            List<PlacedFeature> stepFeatures = perStep.get(step).features();
+            if (step != STEP && foreign.isEmpty()) {
+                continue;
+            }
+            Object2IntMap<PlacedFeature> indices = new Object2IntOpenHashMap<>();
+            for (int i = 0; i < stepFeatures.size(); i++) {
+                indices.put(stepFeatures.get(i), i);
+            }
+            Int2IntMap known = new Int2IntRBTreeMap();
+            for (Map.Entry<Holder<Biome>, List<HolderSet<PlacedFeature>>> biome : biomes.entrySet()) {
+                if (step < biome.getValue().size()) {
+                    for (Holder<PlacedFeature> holder : biome.getValue().get(step)) {
+                        if (indices.containsKey(holder.value()) && replays(holder, step, asked)) {
+                            known.put(indices.getInt(holder.value()), 0);
+                        }
+                    }
+                }
+            }
+            for (int index : known.keySet()) {
+                known.put(index, features.size());
+                PlacedFeature feature = stepFeatures.get(index);
+                features.add(new Replayed(feature, step, index, BlockNeeds.of(feature, registries)));
+            }
+            for (Map.Entry<Holder<Biome>, List<HolderSet<PlacedFeature>>> biome : biomes.entrySet()) {
+                if (step < biome.getValue().size()) {
+                    for (Holder<PlacedFeature> holder : biome.getValue().get(step)) {
+                        if (indices.containsKey(holder.value()) && replays(holder, step, asked)) {
+                            chosen.computeIfAbsent(biome.getKey(), key -> new BitSet()).set(known.get(indices.getInt(holder.value())));
+                            ground |= step != STEP && GroundFeatures.swapsGround(holder.value());
+                        }
+                    }
+                }
             }
         }
+        this.shapesGround = ground;
+        biomes.forEach((biome, steps) -> {
+            biomeTrees.put(biome, chosen.getOrDefault(biome, new BitSet()).stream().toArray());
+            boolean trees = false;
+            boolean varied = false;
+            boolean known = plants;
+            boolean changed = false;
+            for (int step = 0; step < steps.size(); step++) {
+                for (Holder<PlacedFeature> holder : steps.get(step)) {
+                    PlacedFeature feature = holder.value();
+                    boolean shows = foreign.contains(feature);
+                    if (step != STEP && !shows) {
+                        continue;
+                    }
+                    boolean grows = growsTrees(feature);
+                    trees |= grows;
+                    varied |= grows && feature.placement().stream().anyMatch(modifier -> modifier instanceof NoiseBasedCountPlacement
+                            || modifier instanceof NoiseThresholdCountPlacement);
+                    known &= GroundFeatures.knownTypes(feature);
+                    changed |= shows;
+                }
+            }
+            if (trees || known && changed) {
+                replayedTrees.add(biome);
+            }
+            if (varied) {
+                variedBiomes.add(biome);
+            }
+            if (known) {
+                knownBiomes.add(biome);
+            }
+            if (changed) {
+                changedBiomes.add(biome);
+            }
+        });
+    }
+
+    private boolean replays(Holder<PlacedFeature> holder, int step, Set<Block> asked) {
+        PlacedFeature feature = holder.value();
+        if (GroundFeatures.veinOf(feature, asked)) {
+            return true;
+        }
+        if (step == STEP) {
+            return growsTrees(feature) || plants && (onSurface(feature) || GroundFeatures.shows(holder));
+        }
+        return GroundFeatures.shows(holder) && (plants || growsTrees(feature) || GroundFeatures.onlyGround(feature));
+    }
+
+    /** Whether data packs or mods shape the ground of this world with features (cliffs, shores, paths). */
+    boolean shapesGround() {
+        return shapesGround;
+    }
+
+    /** Whether the biome has surface features of data packs or mods; vanilla's own biomes are often changed like that. */
+    boolean changed(Holder<Biome> biome) {
+        return changedBiomes.contains(biome);
+    }
+
+    /** Whether the biome grows other trees in other places. */
+    boolean varied(Holder<Biome> biome) {
+        return variedBiomes.contains(biome);
+    }
+
+    /** Whether the replay leaves out none of the biome's vegetation. */
+    boolean knowsAll(Holder<Biome> biome) {
+        return knownBiomes.contains(biome);
     }
 
     /**
      * Whether the biome's trees are replayed: it has the game's own tree features. Terrain mods may grow trees with
-     * features of their own that need the real level (ReTerraForged's templates); such biomes get approximated trees.
+     * features of their own that need the real level (ReTerraForged's templates); such biomes get approximated trees. A
+     * changed biome without any tree but with nothing unknown either has none.
      */
     public boolean replaysTrees(Holder<Biome> biome) {
         return replayedTrees.contains(biome);
@@ -130,9 +257,10 @@ public final class RealTrees {
 
     /**
      * Trees over a tile: crowns per column, top blocks the trees changed (podzol under giant spruces), and the small
-     * plant standing on the ground (no collision: grass, flowers, sugar cane), or null.
+     * plant standing on the ground (no collision: grass, flowers, sugar cane), or null. {@code grounds}: in worlds whose
+     * data packs shape the ground, per column the blocks they put there from the top one down (null: as it was), or null.
      */
-    public record TileTrees(FakeTrees.Canopy[] canopies, BlockState[] tops, BlockState[] plants) {
+    public record TileTrees(FakeTrees.Canopy[] canopies, BlockState[] tops, BlockState[] plants, @Nullable BlockState[][] grounds) {
     }
 
     /** Whether the columns carry the game's own plants. */
@@ -146,52 +274,22 @@ public final class RealTrees {
      * grow into the tile.
      */
     public TileTrees plant(SurfaceTile area, int minX, int minZ, int width) {
-        return plant(area, minX, minZ, width, null);
+        return plant(area, minX, minZ, width, null, null);
     }
 
     /**
      * @param groundTops the top block of every column of {@code area} (index {@code i + j * area.width}) as the world's
      *             surface rules make it, or null for each biome's typical top block. Trees check the ground they grow
      *             on: with rule-made tops they skip the stone, moss and sand where the real world has no trees.
+     * @param ruled the columns of {@code area} as the surface rules make them, for {@link #shapesGround} worlds, or null
      */
-    public TileTrees plant(SurfaceTile area, int minX, int minZ, int width, BlockState[] groundTops) {
+    TileTrees plant(SurfaceTile area, int minX, int minZ, int width, @Nullable BlockState[] groundTops,
+                    @Nullable VanillaSurface.Column[] ruled) {
         int spacing = area.spacing;
-        // Trees ask for the ground more than for anything else; a shift is much cheaper than the area's own division.
-        boolean shifts = Integer.bitCount(spacing) == 1;
-        int shift = Integer.numberOfTrailingZeros(spacing);
-        int last = area.width - 1;
-        VirtualLevel.Terrain terrain = new VirtualLevel.Terrain() {
-            @Override
-            public int ground(int x, int z) {
-                if (!shifts) {
-                    return area.heightAt(x, z);
-                }
-                int i = Math.max(0, Math.min(x - area.minX >> shift, last));
-                int j = Math.max(0, Math.min(z - area.minZ >> shift, last));
-                return area.heights[i + j * area.width];
-            }
-
-            @Override
-            public BlockState top(int x, int z) {
-                if (groundTops != null) {
-                    BlockState top = groundTops[area.index(x, area.minX) + area.index(z, area.minZ) * area.width];
-                    if (top != null) {
-                        return top;
-                    }
-                }
-                return BiomeLook.of(area.biomeAt(x, z)).top();
-            }
-
-            @Override
-            public Holder<Biome> biome(int x, int y, int z) {
-                // Near the ground the tile already holds the biome at the same quart resolution vanilla uses (full
-                // detail tiles are sampled every 4 blocks); only cave depths need a fresh lookup.
-                int ground = area.heightAt(x, z);
-                return Math.abs(y - ground) <= 8 ? area.biomeAt(x, z) : sampler.biome(x, y, z);
-            }
-        };
+        VirtualLevel.Terrain terrain = terrain(area, groundTops, ruled);
         int size = width * spacing;
-        List<VirtualLevel> rows = grow(minX - CHUNK_REACH, minZ - CHUNK_REACH, size + 2 * CHUNK_REACH, terrain);
+        List<VirtualLevel> rows = grow(minX - CHUNK_REACH, minZ - CHUNK_REACH, size + 2 * CHUNK_REACH, terrain,
+                ruled != null ? spacing : 0);
 
         int columns = width * width;
         int[] grounds = new int[columns];
@@ -203,11 +301,25 @@ public final class RealTrees {
         ColumnStacks placed = new ColumnStacks(columns);
         BlockState[] tops = new BlockState[columns];
         BlockState[] plantsOnGround = new BlockState[columns];
+        BlockState[][] shaped = ruled != null ? new BlockState[columns][] : null;
         Kinds kinds = new Kinds();
         for (int n = 0; n < rows.size(); n++) {
             int row = n;
             rows.get(row).placed().forEach(minX, minZ, minX + size - 1, minZ + size - 1, (x, y, z, state) -> {
                 int kind = kinds.of(state);
+                if (shaped != null && (x - minX) % spacing == 0 && (z - minZ) % spacing == 0) {
+                    int index = (x - minX) / spacing + (z - minZ) / spacing * width;
+                    int under = grounds[index] - 1 - y;
+                    if (under >= 0) {
+                        if (under < GroundFeatures.DEPTH && !replaced(rows, row, x, y, z)) {
+                            if (shaped[index] == null) {
+                                shaped[index] = new BlockState[GroundFeatures.DEPTH];
+                            }
+                            shaped[index][under] = state;
+                        }
+                        return;
+                    }
+                }
                 if ((kind & Kinds.AIR) != 0 || replaced(rows, row, x, y, z)) {
                     return;
                 }
@@ -248,7 +360,142 @@ public final class RealTrees {
                 canopies[index] = canopy(stack.blocks(), stack.bottom(), trunks);
             }
         }
-        return new TileTrees(canopies, tops, plantsOnGround);
+        return new TileTrees(canopies, tops, plantsOnGround, shaped);
+    }
+
+    /** The terrain of an area as features see it; the parameters are those of {@link #plant}. */
+    VirtualLevel.Terrain terrain(SurfaceTile area, @Nullable BlockState[] groundTops, @Nullable VanillaSurface.Column[] ruled) {
+        int spacing = area.spacing;
+        // Trees ask for the ground more than for anything else; a shift is much cheaper than the area's own division.
+        boolean shifts = Integer.bitCount(spacing) == 1;
+        int shift = Integer.numberOfTrailingZeros(spacing);
+        int last = area.width - 1;
+        // Rules of disks look at the blocks beside theirs: between wide columns the ground has to slope, not step.
+        int[] blended = ruled != null && spacing > 1 ? blended(area) : null;
+        int blocks = area.width * spacing;
+        BitSet[] present = ruled != null ? present(ruled, groundTops, area) : null;
+        return new VirtualLevel.Terrain() {
+            @Override
+            @Nullable
+            public BitSet present(int chunkX, int chunkZ) {
+                if (present == null) {
+                    return null;
+                }
+                int end = (area.width - 1) * spacing;
+                int wide = (area.minX + end >> 4) - (area.minX >> 4) + 1;
+                int i = Math.max(0, Math.min(chunkX - (area.minX >> 4), wide - 1));
+                int j = Math.max(0, Math.min(chunkZ - (area.minZ >> 4), present.length / wide - 1));
+                return present[i + j * wide];
+            }
+
+            @Override
+            public int ground(int x, int z) {
+                if (blended != null) {
+                    int i = Math.max(0, Math.min(x - area.minX, blocks - 1));
+                    int j = Math.max(0, Math.min(z - area.minZ, blocks - 1));
+                    return blended[i + j * blocks];
+                }
+                if (!shifts) {
+                    return area.heightAt(x, z);
+                }
+                int i = Math.max(0, Math.min(x - area.minX >> shift, last));
+                int j = Math.max(0, Math.min(z - area.minZ >> shift, last));
+                return area.heights[i + j * area.width];
+            }
+
+            @Override
+            @Nullable
+            public BlockState block(int x, int y, int z) {
+                if (ruled == null) {
+                    return null;
+                }
+                int ground = ground(x, z);
+                if (y >= ground) {
+                    return null;
+                }
+                int index = shifts ? Math.max(0, Math.min(x - area.minX >> shift, last))
+                        + Math.max(0, Math.min(z - area.minZ >> shift, last)) * area.width
+                        : area.index(x, area.minX) + area.index(z, area.minZ) * area.width;
+                VanillaSurface.Column column = ruled[index];
+                int at = y - ground + area.heights[index];
+                return at >= column.bottom() && at < column.top() ? column.at(at) : null;
+            }
+
+            @Override
+            public BlockState top(int x, int z) {
+                if (groundTops != null) {
+                    BlockState top = groundTops[area.index(x, area.minX) + area.index(z, area.minZ) * area.width];
+                    if (top != null) {
+                        return top;
+                    }
+                }
+                return BiomeLook.of(area.biomeAt(x, z)).top();
+            }
+
+            @Override
+            public Holder<Biome> biome(int x, int y, int z) {
+                // Near the ground the tile already holds the biome at the same quart resolution vanilla uses (full
+                // detail tiles are sampled every 4 blocks); only cave depths need a fresh lookup.
+                int ground = area.heightAt(x, z);
+                return Math.abs(y - ground) <= 8 ? area.biomeAt(x, z) : sampler.biome(x, y, z);
+            }
+        };
+    }
+
+    /**
+     * Every block the columns of each chunk of the area are made of, by id, with what {@link VirtualLevel} puts where they
+     * say nothing.
+     */
+    private static BitSet[] present(VanillaSurface.Column[] ruled, BlockState[] tops, SurfaceTile area) {
+        int minX = area.minX >> 4;
+        int minZ = area.minZ >> 4;
+        int last = (area.width - 1) * area.spacing;
+        int wide = (area.minX + last >> 4) - minX + 1;
+        int deep = (area.minZ + last >> 4) - minZ + 1;
+        BitSet[] present = new BitSet[wide * deep];
+        for (int n = 0; n < present.length; n++) {
+            present[n] = new BitSet();
+            for (Block block : new Block[] {Blocks.STONE, Blocks.DIRT, Blocks.WATER, Blocks.AIR}) {
+                present[n].set(BlockNeeds.id(block.defaultBlockState()));
+            }
+        }
+        for (int j = 0; j < area.width; j++) {
+            for (int i = 0; i < area.width; i++) {
+                int index = i + j * area.width;
+                BitSet here = present[(area.minX + i * area.spacing >> 4) - minX + ((area.minZ + j * area.spacing >> 4) - minZ) * wide];
+                BlockState before = null;
+                VanillaSurface.Column column = ruled[index];
+                for (int y = column.bottom(); y < column.top(); y++) {
+                    BlockState state = column.at(y);
+                    if (state != before && state != null) {
+                        here.set(BlockNeeds.id(state));
+                        before = state;
+                    }
+                }
+                here.set(BlockNeeds.id(tops != null && tops[index] != null ? tops[index] : BiomeLook.of(area.biome(i, j)).top()));
+            }
+        }
+        return present;
+    }
+
+    /** The ground of every block of an area of wide columns, sloping from one to the next. */
+    private static int[] blended(SurfaceTile area) {
+        int size = area.width * area.spacing;
+        int[] heights = new int[size * size];
+        for (int z = 0; z < size; z++) {
+            int j = z / area.spacing;
+            int south = Math.min(j + 1, area.width - 1);
+            float tz = (float) (z % area.spacing) / area.spacing;
+            for (int x = 0; x < size; x++) {
+                int i = x / area.spacing;
+                int east = Math.min(i + 1, area.width - 1);
+                float tx = (float) (x % area.spacing) / area.spacing;
+                float near = area.height(i, j) + (area.height(east, j) - area.height(i, j)) * tx;
+                float far = area.height(i, south) + (area.height(east, south) - area.height(i, south)) * tx;
+                heights[x + z * size] = Math.round(near + (far - near) * tz);
+            }
+        }
+        return heights;
     }
 
     /**
@@ -348,7 +595,7 @@ public final class RealTrees {
      */
     Long2ObjectMap<BlockState> place(int minX, int minZ, int size, VirtualLevel.Terrain terrain) {
         Long2ObjectMap<BlockState> writes = new Long2ObjectOpenHashMap<>();
-        for (VirtualLevel row : grow(minX, minZ, size, terrain)) {
+        for (VirtualLevel row : grow(minX, minZ, size, terrain, shapesGround ? LEARNING_GROUND_SPACING : 0)) {
             row.placed().forEach((x, y, z, state) -> {
                 long key = BlockPos.asLong(x, y, z);
                 if (!state.isAir() || !writes.containsKey(key)) {
@@ -363,8 +610,10 @@ public final class RealTrees {
      * Replays the tree features of every chunk overlapping the block area. One virtual level per row of chunks, so rows
      * can run on different workers. Trees of neighbouring rows then do not see each other while growing; vanilla's result
      * there depends on chunk generation order anyway.
+     *
+     * @param groundSpacing 0, or every how many blocks disks and veins change the ground ({@link GroundFeatures})
      */
-    private List<VirtualLevel> grow(int minX, int minZ, int size, VirtualLevel.Terrain terrain) {
+    private List<VirtualLevel> grow(int minX, int minZ, int size, VirtualLevel.Terrain terrain, int groundSpacing) {
         int fromChunkX = minX >> 4;
         int fromChunkZ = minZ >> 4;
         int toChunkX = (minX + size - 1) >> 4;
@@ -373,6 +622,10 @@ public final class RealTrees {
         List<Runnable> tasks = new ArrayList<>();
         for (int chunkZ = fromChunkZ; chunkZ <= toChunkZ; chunkZ++) {
             VirtualLevel level = new VirtualLevel(terrain, seed, minY, height, seaLevel, registries, dimensionType);
+            if (groundSpacing > 0) {
+                level.useGroundFeatures(new GroundFeatures(level, reaches, groundSpacing, fromChunkX << 4, chunkZ << 4,
+                        toChunkX - fromChunkX + 1 << 4, 16));
+            }
             rows.add(level);
             int rowZ = chunkZ;
             tasks.add(() -> {
@@ -390,57 +643,53 @@ public final class RealTrees {
     }
 
     private void decorate(VirtualLevel level, WorldgenRandom random, int blockX, int blockZ, VirtualLevel.Terrain terrain) {
-        BitSet features = new BitSet();
+        BitSet here = new BitSet();
         int[] added = null;
         // Vanilla takes the features of every biome in the 3x3 chunks around; sampling the surface around the chunk
-        // finds the same ones for trees, which only grow on the surface.
-        for (int dx = -8; dx <= 24; dx += 16) {
-            for (int dz = -8; dz <= 24; dz += 16) {
+        // finds the same ones for trees, which only grow on the surface. What shapes the ground often comes without a biome
+        // filter: there a corner of a biome (a volcano's) in a neighbouring chunk is enough, so every sample counts.
+        int step = shapesGround ? 4 : 16;
+        int first = shapesGround ? -16 : -8;
+        for (int dx = first; dx < 32; dx += step) {
+            for (int dz = first; dz < 32; dz += step) {
                 int x = blockX + dx;
                 int z = blockZ + dz;
                 int[] trees = biomeTrees.get(terrain.biome(x, terrain.ground(x, z), z));
                 if (trees != null && trees != added) {
                     for (int index : trees) {
-                        features.set(index);
+                        here.set(index);
                     }
                     added = trees;
                 }
             }
         }
-        if (features.isEmpty()) {
+        if (here.isEmpty()) {
             return;
         }
+        level.presentAround(blockX >> 4, blockZ >> 4);
         long decorationSeed = random.setDecorationSeed(seed, blockX, blockZ);
         BlockPos origin = new BlockPos(blockX, minY, blockZ);
-        for (int index = features.nextSetBit(0); index >= 0; index = features.nextSetBit(index + 1)) {
-            random.setFeatureSeed(decorationSeed, index, STEP);
+        for (int index = here.nextSetBit(0); index >= 0; index = here.nextSetBit(index + 1)) {
+            Replayed replayed = features.get(index);
+            if (!replayed.needs().met(level.present())) {
+                continue;
+            }
+            random.setFeatureSeed(decorationSeed, replayed.index(), replayed.step());
+            long start = FeatureTimes.start();
             try {
-                WorldgenApi.place(stepFeatures.get(index), level.view, generator, random, origin);
+                WorldgenApi.place(replayed.feature(), level.view, generator, random, origin);
             } catch (VirtualLevel.NoEntities e) {
                 // Features that spawn something (bees in a nest) do so after placing their blocks.
             } catch (RuntimeException e) {
                 failures.increment();
-                String key = stepFeatures.get(index) + ": " + e;
+                String key = replayed.feature() + ": " + e;
                 if (REPORTED.size() < 20 && REPORTED.putIfAbsent(key, Boolean.TRUE) == null) {
                     DhTurbo.LOGGER.info("Vegetation feature failed on the virtual level and is skipped there: {}", key, e);
                 }
+            } finally {
+                FeatureTimes.stop(replayed.feature(), registries, start);
             }
         }
-    }
-
-    private int[] treeIndices(Holder<Biome> biome) {
-        List<HolderSet<PlacedFeature>> steps = generator.getBiomeGenerationSettings(biome).features();
-        if (STEP >= steps.size()) {
-            return new int[0];
-        }
-        Set<Integer> result = new HashSet<>();
-        steps.get(STEP).forEach(holder -> {
-            PlacedFeature feature = holder.value();
-            if (indices.containsKey(feature) && (growsTrees(feature) || plants && onSurface(feature))) {
-                result.add(indices.getInt(feature));
-            }
-        });
-        return result.stream().mapToInt(Integer::intValue).sorted().toArray();
     }
 
     /**
@@ -451,9 +700,8 @@ public final class RealTrees {
         return feature.placement().stream().anyMatch(modifier -> modifier instanceof HeightmapPlacement);
     }
 
-    /** Trees and huge mushrooms, also inside random selectors (most tree features are selectors). */
+    /** Trees and huge mushrooms, also inside random selectors (most tree features are selectors) and patches. */
     private static boolean growsTrees(PlacedFeature feature) {
-        return feature.getFeatures().anyMatch(holder ->
-                holder.value() instanceof TreeFeature || holder.value() instanceof AbstractHugeMushroomFeature);
+        return GroundFeatures.all(feature).anyMatch(each -> each instanceof TreeFeature || each instanceof AbstractHugeMushroomFeature);
     }
 }

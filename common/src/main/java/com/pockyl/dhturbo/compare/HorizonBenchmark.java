@@ -11,6 +11,7 @@ import com.pockyl.dhturbo.surface.NoiseBinder;
 import com.pockyl.dhturbo.surface.RealStructures;
 import com.pockyl.dhturbo.surface.StructurePrefetch;
 
+import java.lang.management.ManagementFactory;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -32,13 +33,13 @@ import java.util.function.UnaryOperator;
  * meshing set the pace there), {@code -Ddhturbo.compare.prefetch=true} prepares structures in the idle time between.
  */
 final class HorizonBenchmark {
-    private static final int TILE_WIDTH = 64;
+    static final int TILE_WIDTH = 64;
     private static final int NEAR_RADIUS = 256;
 
     private HorizonBenchmark() {
     }
 
-    private record Tile(int minX, int minZ, int detail, double distance) {
+    record Tile(int minX, int minZ, int detail, double distance) {
     }
 
     static List<String> run(ServerLevel level, int radius, int origins) {
@@ -76,7 +77,7 @@ final class HorizonBenchmark {
     }
 
     /** Tiles around the origin by distance band, nearest first. */
-    private static List<Tile> tiles(int originX, int originZ, int radius) {
+    static List<Tile> tiles(int originX, int originZ, int radius) {
         List<Tile> tiles = new ArrayList<>();
         int inner = 0;
         for (int detail = 0; ; detail++) {
@@ -105,11 +106,18 @@ final class HorizonBenchmark {
         return tiles;
     }
 
+    /** Of the whole process, in nanoseconds: comparable between runs even when the PC has other work. */
+    private static long cpuTime() {
+        return ManagementFactory.getOperatingSystemMXBean() instanceof com.sun.management.OperatingSystemMXBean system
+                ? system.getProcessCpuTime() : 0;
+    }
+
     private static List<String> fill(ColumnBuilder builder, List<Tile> tiles, int inFlight, int rate,
                                      StructurePrefetch prefetcher, int originX, int originZ) {
         Semaphore slots = new Semaphore(inFlight);
         BuildProfile.reset();
         long start = System.nanoTime();
+        long cpu = cpuTime();
         double[] doneAt = new double[tiles.size()];
         double[] latency = new double[tiles.size()];
         List<CompletableFuture<Void>> futures = new ArrayList<>();
@@ -147,8 +155,8 @@ final class HorizonBenchmark {
         CompletableFuture.allOf(futures.toArray(CompletableFuture[]::new)).join();
         double total = (System.nanoTime() - start) / 1e6;
         List<String> lines = new ArrayList<>();
-        lines.add(String.format(Locale.ROOT, "Origin %d %d: %d tiles in %.1f s (%.0f tiles/s)", originX, originZ,
-                tiles.size(), total / 1000, tiles.size() / (total / 1000)));
+        lines.add(String.format(Locale.ROOT, "Origin %d %d: %d tiles in %.1f s (%.0f tiles/s), CPU %.1f s", originX, originZ,
+                tiles.size(), total / 1000, tiles.size() / (total / 1000), (cpuTime() - cpu) / 1e9));
         double[] sortedDone = doneAt.clone();
         Arrays.sort(sortedDone);
         lines.add(String.format(Locale.ROOT, "  horizon filled: 50%% at %.1f s, 90%% at %.1f s, 100%% at %.1f s",

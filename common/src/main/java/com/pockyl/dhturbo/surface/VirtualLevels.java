@@ -60,6 +60,13 @@ public final class VirtualLevels {
         return ((VirtualLevel.View) level).failures();
     }
 
+    /** The same level, running disks and ore veins like worlds whose data packs shape the ground ({@link GroundFeatures}). */
+    public static WorldGenLevel shapingGround(WorldGenLevel level, int minX, int minZ, int size) {
+        VirtualLevel virtual = ((VirtualLevel.View) level).virtual();
+        virtual.useGroundFeatures(new GroundFeatures(virtual, new GroundFeatures.Reaches(level.registryAccess()), 1, minX, minZ, size, size));
+        return level;
+    }
+
     /** A virtual level of flat grass with its ground (first air) at {@code ground}, all of one biome. */
     public static WorldGenLevel flat(int ground, Holder<Biome> biome, long seed, int minY, int height, RegistryAccess registries,
                                      DimensionType dimensionType) {
