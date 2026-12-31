@@ -219,6 +219,38 @@ public final class VanillaSurface {
             return biome;
         }
 
+        /**
+         * A copy with the blocks data packs swapped in its ground; where they took the top away, the column ends lower.
+         *
+         * @param ground first Y above the terrain's rock
+         * @param blocks from the top one down, null where the block stays
+         * @param rock   what is under the column
+         */
+        Column shaped(int ground, BlockState[] blocks, BlockState rock) {
+            int deepest = blocks.length;
+            while (deepest > 0 && blocks[deepest - 1] == null) {
+                deepest--;
+            }
+            Column shaped = new Column();
+            shaped.biome = biome;
+            shaped.bottom = Math.min(bottom, ground - deepest);
+            shaped.top = top;
+            shaped.blocks = new BlockState[Math.max(0, top - shaped.bottom)];
+            int added = Math.min(shaped.blocks.length, bottom - shaped.bottom);
+            Arrays.fill(shaped.blocks, 0, added, rock);
+            System.arraycopy(this.blocks, 0, shaped.blocks, added, shaped.blocks.length - added);
+            for (int k = 0; k < deepest; k++) {
+                int y = ground - 1 - k;
+                if (blocks[k] != null && y < top) {
+                    shaped.blocks[y - shaped.bottom] = blocks[k];
+                }
+            }
+            while (shaped.top > shaped.bottom && shaped.at(shaped.top - 1).isAir()) {
+                shaped.top--;
+            }
+            return shaped;
+        }
+
         /** A copy that stays valid after the next column of its pass. */
         public Column copy() {
             Column copy = new Column();

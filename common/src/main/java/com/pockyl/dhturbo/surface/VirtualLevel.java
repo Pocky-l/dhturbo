@@ -1,5 +1,7 @@
 package com.pockyl.dhturbo.surface;
 
+import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.QuartPos;
@@ -17,6 +19,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.flag.FeatureFlagSet;
 import net.minecraft.world.flag.FeatureFlags;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.LevelHeightAccessor;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.WorldGenLevel;
@@ -56,6 +59,7 @@ import com.pockyl.dhturbo.world.version.WorldgenApi;
 
 import org.jetbrains.annotations.Nullable;
 
+import java.util.BitSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -106,6 +110,12 @@ final class VirtualLevel {
             return false;
         }
 
+        /** Every block the terrain of a chunk is made of, by id, or null when there is no telling. */
+        @Nullable
+        default BitSet present(int chunkX, int chunkZ) {
+            return null;
+        }
+
         /** The world's rock and fluid, for {@link #solid} terrain. */
         default BlockState rock() {
             return Blocks.STONE.defaultBlockState();
@@ -133,6 +143,15 @@ final class VirtualLevel {
     private final PlacedBlocks placed;
     private final Placements placements = new Placements(this);
     private final TreeLeaves leaves = new TreeLeaves(this);
+    /** Runs disks and veins here, for worlds whose data packs shape the ground with them; else null. */
+    @Nullable
+    private GroundFeatures groundFeatures;
+    /** Blocks of the terrain and the placed ones, for {@link BlockNeeds}. */
+    @Nullable
+    private BitSet present;
+    private final Long2ObjectMap<BitSet> placedBlocks = new Long2ObjectOpenHashMap<>();
+    private BlockState lastPlaced;
+    private long lastChunk;
     /**
      * Answers {@code getChunk}: structure pieces mark fences, stairs and walls there for post-processing. Its own
      * blocks are never read; one chunk serves every position. It must refuse its sections: ore features lock the
@@ -166,6 +185,49 @@ final class VirtualLevel {
         random = RandomSource.create(seed ^ salt);
     }
 
+    void useGroundFeatures(GroundFeatures features) {
+        groundFeatures = features;
+    }
+
+    @Nullable
+    GroundFeatures groundFeatures() {
+        return groundFeatures;
+    }
+
+    /** From here on {@link #present} is about this chunk and the ones around it: no feature reaches further. */
+    void presentAround(int chunkX, int chunkZ) {
+        present = null;
+        if (groundFeatures == null || terrain.present(chunkX, chunkZ) == null) {
+            return;
+        }
+        present = new BitSet();
+        for (int x = chunkX - 1; x <= chunkX + 1; x++) {
+            for (int z = chunkZ - 1; z <= chunkZ + 1; z++) {
+                present.or(terrain.present(x, z));
+                BitSet written = placedBlocks.get(ChunkPos.pack(x, z));
+                if (written != null) {
+                    present.or(written);
+                }
+            }
+        }
+        lastPlaced = null;
+    }
+
+    /** Every block around the current chunk, placed ones included, by id; null when there is no telling. */
+    @Nullable
+    BitSet present() {
+        return present;
+    }
+
+    int seaLevel() {
+        return seaLevel;
+    }
+
+    /** First non-solid Y of the terrain's column. */
+    int ground(int x, int z) {
+        return terrain.ground(x, z);
+    }
+
     Placements placements() {
         return placements;
     }
@@ -186,6 +248,9 @@ final class VirtualLevel {
 
     BlockState blockState(int x, int y, int z) {
         BlockState written = placed.get(x, y, z);
+        if (written == null && groundFeatures != null) {
+            written = groundFeatures.ground(x, y, z);
+        }
         return written != null ? written : terrainState(x, y, z);
     }
 
@@ -210,6 +275,9 @@ final class VirtualLevel {
 
     private boolean isAir(int x, int y, int z) {
         BlockState written = placed.get(x, y, z);
+        if (written == null && groundFeatures != null) {
+            written = groundFeatures.ground(x, y, z);
+        }
         return written != null ? written.isAir() : !terrain.rockAt(x, y, z) && terrainState(x, y, z).isAir();
     }
 
@@ -257,7 +325,24 @@ final class VirtualLevel {
     }
 
     private void place(BlockPos pos, BlockState state) {
-        placed.set(pos.getX(), pos.getY(), pos.getZ(), state);
+        place(pos.getX(), pos.getY(), pos.getZ(), state);
+    }
+
+    void place(int x, int y, int z, BlockState state) {
+        placed.set(x, y, z, state);
+        if (groundFeatures != null) {
+            groundFeatures.placed(x, z);
+            if (present != null) {
+                long chunk = ChunkPos.pack(x >> 4, z >> 4);
+                if (state != lastPlaced || chunk != lastChunk) {
+                    int id = BlockNeeds.id(state);
+                    present.set(id);
+                    placedBlocks.computeIfAbsent(chunk, key -> new BitSet()).set(id);
+                    lastPlaced = state;
+                    lastChunk = chunk;
+                }
+            }
+        }
     }
 
     private void remove(BlockPos pos) {
@@ -722,6 +807,10 @@ final class VirtualLevel {
                 FailingFeatures.failed(feature, registries, e);
                 return false;
             }
+        }
+
+        VirtualLevel virtual() {
+            return VirtualLevel.this;
         }
 
         PlacementContext context(ChunkGenerator generator) {
