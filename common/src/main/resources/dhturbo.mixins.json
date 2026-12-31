@@ -22,6 +22,7 @@
     "StructurePlaceSettingsAccessor",
     "StructureTemplateMixin",
     "TreeFeatureMixin",
+    "WorldGenerationContextMixin",
     "WorldGenerationQueueMixin"
   ],
   "client": [

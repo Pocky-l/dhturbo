@@ -940,6 +940,19 @@ public final class ModGameTests {
         helper.succeed();
     }
 
+    /** Block predicates of data packs may ask for a height; the level without a server behind it has to answer (GH #25). */
+    @GameTest(template = "empty")
+    public static void heightPredicatesWorkOnVirtualLevels(GameTestHelper helper) {
+        ServerLevel server = helper.getLevel();
+        Holder<Biome> biome = server.registryAccess().lookupOrThrow(Registries.BIOME).getOrThrow(Biomes.PLAINS);
+        WorldGenLevel level = VirtualLevels.flat(80, biome, SEED, -64, 384, server.registryAccess(), server.dimensionType());
+        BlockPredicate range = BlockPredicate.heightRange(VerticalAnchor.absolute(50), VerticalAnchor.belowTop(200));
+        helper.assertTrue(range.test(level, new BlockPos(0, 119, 0)), "Inside the range");
+        helper.assertFalse(range.test(level, new BlockPos(0, 120, 0)), "Above the range");
+        helper.assertFalse(range.test(level, new BlockPos(0, 49, 0)), "Below the range");
+        helper.succeed();
+    }
+
     /** Disks that overlap many times over skip what they asked before: the ground must come out as from the game's own feature. */
     @GameTest(template = "empty")
     public static void disksFollowVanilla(GameTestHelper helper) {
