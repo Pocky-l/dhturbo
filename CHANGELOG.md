@@ -12,7 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - NeoForge 21.1.219 or newer is enough; it was 21.1.253.
 
 ### Fixed
-- Distant terrain shows the cliffs, shores, paths and trees that world generation packs such as [William Wythers' Overhauled Overworld](https://modrinth.com/mod/wwoo) build with their own features, instead of vanilla trees that are not there. Filling the horizon takes longer with such packs ([#25](https://github.com/Pocky-l/dhturbo/issues/25)).
+- Distant terrain shows the cliffs, shores and trees that packs such as [William Wythers' Overhauled Overworld](https://modrinth.com/mod/wwoo) build themselves. Filling the horizon takes longer with them ([#25](https://github.com/Pocky-l/dhturbo/issues/25)).
 - The Nether and the End show what packs grow in any step of generation, and the basalt pillars of soul sand valleys ([#25](https://github.com/Pocky-l/dhturbo/issues/25)).
 
 ## [1.7.3] - 2026-12-28
